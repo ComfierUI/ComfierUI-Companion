@@ -88949,6 +88949,8 @@ function installEditorModel() {
 	}
 	function resolve(kind, container = {}, button = {}) {
 		const legacy = container.appearance || {};
+		const overrides = kind === "container" ? { ...container.containerStyle } : container.buttonDefaults;
+		if (kind === "container" && container.id === "topbar") delete overrides.frameColor;
 		const fallback = kind === "container" ? {
 			frame: legacy.containerFrame || 1,
 			curve: legacy.containerCorners === "square" ? 0 : 6
@@ -88960,7 +88962,7 @@ function installEditorModel() {
 			...base[kind],
 			...fallback,
 			...global[kind],
-			...kind === "container" ? container.containerStyle : container.buttonDefaults,
+			...overrides,
 			...kind === "button" ? button : {}
 		};
 	}
@@ -92136,6 +92138,7 @@ function createLayoutEditor(host) {
 			buttonDefaults: model?.style(g.buttonDefaults || {}) || {},
 			buttonStyles: {}
 		};
+		if (g.id === "topbar") delete out.containerStyle.frameColor;
 		if (g.buttonStyles) {
 			if (typeof g.buttonStyles !== "object" || Array.isArray(g.buttonStyles)) throw Error("Invalid button appearances.");
 			for (const [id, v] of Object.entries(g.buttonStyles)) {
@@ -93169,7 +93172,7 @@ function createLayoutEditor(host) {
 			right: "auto", bottom: "auto", width: b.width + "px", height: b.height + "px",
 			"min-width": "0", "max-width": "none", "min-height": "0", "max-height": "none",
 			"box-sizing": "border-box", "background": a.background || "var(--comfier-container-topbar-paint,var(--comfy-menu-bg,#171717))",
-			"border-color": a.frameColor || "var(--comfier-container-frame,var(--interface-stroke,#666))",
+			"border-color": a.frameColor || "var(--comfier-container-frame,#666)",
 			"border-style": "solid", "border-width": a.frame + "px", "border-radius": a.curve + "px"
 		})) put(c.el, key, value);
 		// Preserve the exact stock horizontal Vue layout. Rotate the WHOLE bar, not
@@ -94157,6 +94160,7 @@ function createLayoutEditor(host) {
 				else next[key] = value;
 				t.g.buttonDefaults = next;
 			} else {
+				if (key === "frameColor" && !t.id && t.g.id === "topbar") continue;
 				const next = { ...t.get() };
 				if (value === void 0) delete next[key];
 				else next[key] = value;
@@ -94266,6 +94270,7 @@ function createLayoutEditor(host) {
 					const source = sourceGroups.find((v) => v.id === g.id);
 					if (!source) continue;
 					const value = copy(resolved(source));
+					if (g.id === "topbar") delete value.frameColor;
 					if (JSON.stringify(g.containerStyle || {}) !== JSON.stringify(value)) changes.push(() => { g.containerStyle = copy(value); });
 				}
 			}
@@ -94461,10 +94466,10 @@ function createLayoutEditor(host) {
 			const resets = [];
 			if (topbarColors) {
 				row.classList.add("ufu-topbar-color-actions");
-				for (const [key, value] of Object.entries({display: "grid", "grid-template-columns": "repeat(3,minmax(0,1fr))", "grid-template-rows": "repeat(2,40px)", gap: "6px", width: "100%"})) row.style.setProperty(key, value, "important");
+				for (const [key, value] of Object.entries({display: "grid", "grid-template-columns": "repeat(2,minmax(0,1fr))", "grid-template-rows": "repeat(2,40px)", gap: "6px", width: "100%"})) row.style.setProperty(key, value, "important");
 			}
 			for (const [name, key] of [
-				["Frame", "frameColor"],
+				...topbarColors ? [] : [["Frame", "frameColor"]],
 				["Background", "background"],
 				...topbarColors ? [["Tab color", "tabBackground"]] : isButton ? [["Icon", "iconColor"]] : []
 			]) {

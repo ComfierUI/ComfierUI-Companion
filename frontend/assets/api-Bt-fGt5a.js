@@ -2211,7 +2211,7 @@ var PromptExecutionError = class extends Error {
 		return message;
 	}
 };
-// Saved workflow content has one app-owned source; backend settings and drafts do not.
+// Android saved workflows use the current frontend’s scoped store.
 const sharedWorkflowPath = (path) => typeof path === "string" && path.startsWith("workflows/");
 const sharedWorkflowBridge = () => window.ComfierApp?.sharedWorkflowRequest;
 function sharedWorkflowCall(request) {
@@ -2229,6 +2229,7 @@ async function migrateBackendWorkflows(api) {
     if (workflowMigration) return workflowMigration;
     workflowMigration = (async () => {
         const mode = window.ComfierApp.getWorkspaceMode?.() || "hosted";
+        if (mode === "hosted") return;
         const scope = mode + ":" + location.origin;
         if (sharedWorkflowCall({ action: "migration", scope }).body === true) return;
         const response = await api.fetchApi("/userdata?dir=workflows&recurse=true&split=false&full_info=true");
@@ -2248,7 +2249,7 @@ async function migrateBackendWorkflows(api) {
         if (result.status !== 200) throw Error(String(result.body));
     })().catch(error => {
         workflowMigration = undefined;
-        console.warn("Backend workflow migration incomplete; originals and shared workflows retained. Refresh to retry.", error);
+        console.warn("Backend workflow migration incomplete; originals retained. Refresh to retry.", error);
     });
     return workflowMigration;
 }

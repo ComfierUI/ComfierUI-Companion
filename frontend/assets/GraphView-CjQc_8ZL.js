@@ -25663,13 +25663,9 @@ var WorkflowTabPopover_default = /* @__PURE__ */ defineComponent({
 				if (popoverRef.value) popoverRef.value.hide();
 			}, 100);
 		};
-		const togglePopover = (event) => {
-			if (popoverRef.value) popoverRef.value.toggle(event);
-		};
 		__expose({
 			showPopover,
-			hidePopover,
-			togglePopover
+			hidePopover
 		});
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock(Fragment, null, [createBaseVNode("div", {
@@ -25767,8 +25763,9 @@ var WorkflowTab_default = /* @__PURE__ */ defineComponent({
 		const settingStore = useSettingStore();
 		const executionStore = useExecutionStore();
 		const workflowTabRef = ref(null);
+		const desktopHoverPreview = !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && window.matchMedia("(any-hover: hover)").matches;
 		const popoverRef = ref(null);
-		const workflowThumbnail = useWorkflowThumbnail();
+		const workflowThumbnail = desktopHoverPreview ? useWorkflowThumbnail() : null;
 		const autoSaveSetting = computed(() => settingStore.get("Comfy.Workflow.AutoSave"));
 		const autoSaveDelay = computed(() => settingStore.get("Comfy.Workflow.AutoSaveDelay"));
 		const shouldShowUnsavedIndicator = computed(() => {
@@ -25800,16 +25797,13 @@ var WorkflowTab_default = /* @__PURE__ */ defineComponent({
 		const workflowStatusLabel = computed(() => workflowStatus.value ? t(WORKFLOW_STATUS_I18N_KEYS[workflowStatus.value]) : void 0);
 		const hasStatusIndicator = computed(() => isAgentEditing.value || showUnseenAgentDot.value || workflowStatus.value !== void 0 || shouldShowUnsavedIndicator.value);
 		const thumbnailUrl = computed(() => {
-			return workflowThumbnail.getThumbnail(props.workflowOption.workflow.key);
+			return workflowThumbnail?.getThumbnail(props.workflowOption.workflow.key);
 		});
 		const handleMouseEnter = (event) => {
-			popoverRef.value?.showPopover(event);
+			if (event.pointerType === "mouse") popoverRef.value?.showPopover(event);
 		};
 		const handleMouseLeave = () => {
 			popoverRef.value?.hidePopover();
-		};
-		const handleClick = (event) => {
-			popoverRef.value?.togglePopover(event);
 		};
 		const closeWorkflows = async (options) => {
 			for (const opt of options) if (!await useWorkflowService().closeWorkflow(opt.workflow, {
@@ -25899,11 +25893,11 @@ var WorkflowTab_default = /* @__PURE__ */ defineComponent({
 						ref: workflowTabRef,
 						"data-testid": "workflow-tab",
 						class: "workflow-tab group/tab relative h-full shrink-0", style: {maxHeight: "none", overflow: "visible", width: "auto"}
-					}, _ctx.$attrs, {
-						onMouseenter: handleMouseEnter,
-						onMouseleave: handleMouseLeave,
-						onClick: handleClick
-					}), [withDirectives(createVNode(TabsTrigger_default, {
+					}, _ctx.$attrs, desktopHoverPreview ? {
+						onPointerenter: handleMouseEnter,
+						onPointerleave: handleMouseLeave,
+						onContextmenu: handleMouseLeave
+					} : {}), [withDirectives(createVNode(TabsTrigger_default, {
 						value: __props.workflowOption.workflow.path,
 						class: "h-full max-w-full min-w-22.5 py-2 pr-2 pl-3", style: {maxHeight: "none", overflow: "visible", width: "auto", minWidth: "90px"}
 					}, {
@@ -25957,7 +25951,7 @@ var WorkflowTab_default = /* @__PURE__ */ defineComponent({
 					_: 1
 				})]),
 				_: 1
-			}), createVNode(WorkflowTabPopover_default, {
+			}), desktopHoverPreview ? createVNode(WorkflowTabPopover_default, {
 				ref_key: "popoverRef",
 				ref: popoverRef,
 				"workflow-filename": __props.workflowOption.workflow.filename,
@@ -25967,7 +25961,7 @@ var WorkflowTab_default = /* @__PURE__ */ defineComponent({
 				"workflow-filename",
 				"thumbnail-url",
 				"is-active-tab"
-			])], 64);
+			]) : createCommentVNode("", true)], 64);
 		};
 	}
 });
@@ -28751,9 +28745,14 @@ var ResultVideo_default = /* @__PURE__ */ defineComponent({
 		const settingStore = useSettingStore();
 		const { isExtensionInstalled, isExtensionEnabled } = useExtensionStore();
 		const vhsAdvancedPreviews = computed(() => {
-			return isExtensionInstalled("VideoHelperSuite.Core") && isExtensionEnabled("VideoHelperSuite.Core") && settingStore.get("VHS.AdvancedPreviews") && settingStore.get("VHS.AdvancedPreviews") !== "Never";
+			return !props.result.url && failedPreview.value !== previewUrl.value && isExtensionInstalled("VideoHelperSuite.Core") && isExtensionEnabled("VideoHelperSuite.Core") && settingStore.get("VHS.AdvancedPreviews") && settingStore.get("VHS.AdvancedPreviews") !== "Never";
 		});
-		const url = computed(() => vhsAdvancedPreviews.value ? resultItemVhsAdvancedPreviewUrl(props.result) : resultItemUrl(props.result));
+		const previewUrl = computed(() => resultItemVhsAdvancedPreviewUrl(props.result));
+		const failedPreview = ref("");
+		const url = computed(() => vhsAdvancedPreviews.value ? previewUrl.value : resultItemUrl(props.result));
+		function onSourceError() {
+			if (vhsAdvancedPreviews.value && resultItemUrl(props.result)) failedPreview.value = previewUrl.value;
+		}
 		const htmlVideoType = computed(() => vhsAdvancedPreviews.value ? "video/webm" : resultItemHtmlVideoType(props.result));
 		const source = computed(() => mediaSource(url.value, htmlVideoType.value));
 		const repairedUrl = ref("");
@@ -28786,10 +28785,12 @@ var ResultVideo_default = /* @__PURE__ */ defineComponent({
 				ref: video,
 				controls: "",
 				playsinline: "",
-				class: "max-h-[90vh] max-w-[90vw]"
+				class: "max-h-[90vh] max-w-[90vw]",
+				onError: onSourceError
 			}, [createBaseVNode("source", {
 				src: repairedUrl.value || source.value.src,
-				type: repairedUrl.value ? void 0 : source.value.type
+				type: repairedUrl.value ? void 0 : source.value.type,
+				onError: onSourceError
 			}, null, 8, _hoisted_1$130), createTextVNode(" " + toDisplayString(_ctx.$t("g.videoFailedToLoad")), 1)], 512);
 		};
 	}
@@ -36110,7 +36111,8 @@ var useCanvasDrop = (canvasRef) => {
 						}
 					}
 					if (targetGraphNode) {
-						const widget = targetGraphNode.widgets?.find((widget) => widget.name === targetProvider?.key);
+						const key = targetProvider?.key;
+						const widget = targetGraphNode.widgets?.find(({ name }) => name && (key instanceof RegExp ? name.search(key) !== -1 : name === key));
 						if (widget) widget.value = model.file_name;
 					}
 				} else if (node.data instanceof ComfyWorkflow) {
@@ -51417,6 +51419,34 @@ function useQueuePolling() {
 	}, { flush: "sync" });
 }
 //#endregion
+// Refresh definitions after a server restart without reopening the active workflow.
+function useRestartNodeDefinitionRefresh() {
+	const bootIdOf = (flags) => typeof flags?.server_boot_id === "string" && flags.server_boot_id ? flags.server_boot_id : undefined;
+	let refreshedBootId = bootIdOf(api.serverFeatureFlags.value);
+	let requestedBootId = refreshedBootId;
+	let refreshing = false;
+	let disposed = false;
+	onBeforeUnmount(() => { disposed = true; });
+	useEventListener(api, "feature_flags", async (event) => {
+		const reportedBootId = bootIdOf(event.detail);
+		if (!reportedBootId) return;
+		if (!requestedBootId) refreshedBootId = reportedBootId;
+		requestedBootId = reportedBootId;
+		if (refreshing || requestedBootId === refreshedBootId) return;
+		refreshing = true;
+		try {
+			while (!disposed && requestedBootId !== refreshedBootId) {
+				const snapshot = requestedBootId;
+				await app.reloadNodeDefs();
+				refreshedBootId = snapshot;
+			}
+		} catch (error) {
+			console.warn("Failed to refresh node definitions after server restart", error);
+		} finally {
+			refreshing = false;
+		}
+	});
+}
 //#region src/composables/useReconnectQueueRefresh.ts
 /**
 * After a WebSocket reconnect, refresh the queue from the server and clear
@@ -58112,9 +58142,14 @@ var GraphView_default = /*#__PURE__*/ _plugin_vue_export_helper_default(/* @__PU
 		};
 		const { onReconnecting, onReconnected } = useReconnectingNotification();
 		const refreshOnReconnect = useReconnectQueueRefresh();
+		useRestartNodeDefinitionRefresh();
 		const handleReconnected = async () => {
 			onReconnected();
-			await refreshOnReconnect();
+		try {
+				await refreshOnReconnect();
+			} catch (error) {
+				console.warn("Failed to refresh queue after reconnect", error);
+			}
 		};
 		useEventListener(api, "status", onStatus);
 		useEventListener(api, "execution_success", onExecutionSuccess);

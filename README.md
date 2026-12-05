@@ -1,7 +1,9 @@
-# ComfierUI Companion 0.103.58
+# ComfierUI Companion 0.103.76
 
 Companion serves the ComfierUI host frontend, UI Editor, themes, model downloads,
 workflow apps, notifications and host resource monitoring.
+
+The Downloads panel opens the Android repository browser in the app. Use Android app 0.103.65 for Favorites reordering, renaming and deletion.
 
 ## Installation
 
