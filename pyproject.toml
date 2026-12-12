@@ -1,6 +1,6 @@
 [project]
 name = "comfierui-companion"
-version = "0.103.76"
+version = "1.0.2"
 description = "Required self-hosted ComfyUI extension for ComfierUI remote clients."
 readme = "README.md"
 license = { file = "LICENSE.md" }

@@ -1,4 +1,4 @@
-# ComfierUI Companion 0.103.76
+# ComfierUI Companion 1.0.2
 
 Companion serves the ComfierUI host frontend, UI Editor, themes, model downloads,
 workflow apps, notifications and host resource monitoring.

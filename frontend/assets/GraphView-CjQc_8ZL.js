@@ -20405,9 +20405,7 @@ var OwnedSurface_default = /* @__PURE__ */ defineComponent({
 function createCompanionSettings() {
 	let stopped = false;
 	const inlineChoices = [];
-	const jobs = window.__comfierRuntime.scope("companion-settings");
 	const rows = {};
-	const versions = [];
 	function portControls(panel) {
 		const row = document.createElement("div");
 		row.className = "comfier-companion-port-row comfier-settings-row";
@@ -20535,60 +20533,17 @@ function createCompanionSettings() {
 		}).catch(error => { if (!stopped) choice.element.title = error.message; });
 		return row;
 	}
-	function repositorySettings(panel) {
-		const key = "comfier.repository.civitai.v1";
-		const row = document.createElement("div");
-		row.className = "comfier-civitai-start-row comfier-settings-row";
-		const text = document.createElement("label");
-		text.textContent = "CivitAI Start Page";
-		text.htmlFor = "comfier-civitai-start-page";
-		function read() {
-			try { const value = localStorage.getItem(key); return ["red", "blue"].includes(value) ? value : "ask"; }
-			catch (_) { return "ask"; }
-		}
-		const choice = window.__comfierInlineSettingsChoice({
-			id: text.htmlFor, label: "Civitai start page", value: read(),
-			options: [["ask", "Ask every time"], ["red", "Civitai Red"], ["blue", "Civitai Blue"]].map(([value, label]) => ({value, label})),
-			onChange(value) {
-				try { localStorage.setItem(key, value); }
-				catch (_) { choice.update({value: read()}); window.alert("Could not save the Civitai preference"); }
-			}
-		});
-		inlineChoices.push(choice);
-		const update = () => choice.update({value: read()});
-		jobs.listen(window, "comfier-repository-preference", update);
-		jobs.listen(window, "storage", update);
-		row.append(text, choice.element);
-		return row;
-	}
 	if (!window.__COMFIER_CLOUD_MODE) {
 		rows.port = portControls();
 		rows.browser = browserSettings();
-		rows.repository = repositorySettings();
 	}
-    const appVersion=document.createElement("div");appVersion.className="ui-app-version";
-    let installedVersion="0.98.32-Dev";
-    try {installedVersion=window.ComfierApp?.getAppVersion?.() || installedVersion;} catch (_) {}
-    appVersion.textContent="ComfierUI Version: " + installedVersion;versions.push(appVersion);
-    if (!window.__COMFIER_CLOUD_MODE) {
-        const companionVersion=document.createElement("div");companionVersion.className="ui-companion-version";
-        const update=()=>{companionVersion.textContent="ComfierUI Companion Version: " + (window.__comfierCompanionVersion || "Unavailable");};
-        update();jobs.listen(window,"comfier-companion-status",update);versions.push(companionVersion);
-        const comfyVersion=document.createElement("div");comfyVersion.className="ui-comfy-version";
-        comfyVersion.textContent="ComfyUI Version: Loading…";versions.push(comfyVersion);
-        Promise.resolve(window.app?.api?.getSystemStats?.()).then(stats=>{
-            if(!stopped)comfyVersion.textContent="ComfyUI Version: " + (stats?.system?.comfyui_version || "Unavailable");
-        }).catch(()=>{if(!stopped)comfyVersion.textContent="ComfyUI Version: Unavailable";});
-    }
 	return {
-		rows, versions,
+		rows,
 		closeChoices() { inlineChoices.forEach(choice => choice.close()); },
 		remove() {
 			stopped = true;
 			inlineChoices.forEach((choice) => choice.remove());
-			jobs.dispose();
 			Object.values(rows).forEach(row => row?.remove());
-			versions.forEach(element => element.remove());
 		}
 	};
 }
@@ -23052,8 +23007,7 @@ var AppSettingsPanel_default = /* @__PURE__ */ defineComponent({
 				window.ComfierApp?.getGenerationDownloadDestination && window.ComfierApp?.setGenerationDownloadDestination ? toggle("comfier-generation-download-row", "Auto Download Complete Generations", generationDownloadsEnabled.value, event => { generationDownloadsEnabled.value = event.target.checked; window.ComfierApp.setGenerationDownloadDestination(event.target.checked ? "downloads" : "disabled"); }) : createCommentVNode("", true),
 				owned(device?.rows?.reconnect, "reconnect"),
 				createBaseVNode("div", {class: "comfier-workflow-mode-row comfier-settings-row"}, [createBaseVNode("label", {for: "comfier-workflow-mode"}, "Open Workflow As"), owned(workflowChoice.element, "workflow")]),
-				owned(companion.rows.repository, "civitai"), owned(companion.rows.browser, "browser"), owned(companion.rows.port, "port"),
-				...companion.versions.map((element, index) => owned(element, "version-" + index)),
+				owned(companion.rows.browser, "browser"), owned(companion.rows.port, "port"),
 				createBaseVNode("footer", {class: "comfier-settings-footer"}, [
 					createBaseVNode("button", {type: "button", class: "ufu-launch", onClick: () => layout.open()}, t("comfierTest.uiEditor")),
 					createBaseVNode("button", {type: "button", class: "ui-global-theme", onClick: () => openPage("theme")}, "Global Theme"),
