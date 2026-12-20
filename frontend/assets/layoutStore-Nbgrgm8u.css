@@ -251,3 +251,11 @@ html:root body .comfier-generation-preview :is(img,video){display:block;max-widt
 html:root body .comfier-generation-preview-status{margin:8px 0 0;color:var(--comfier-ui-font,var(--color-base-foreground,#fff));font:inherit}
 
 @font-face{font-family:'Comfier Field Mono';src:url('../fonts/comfier-field-mono.ttf') format('truetype');font-weight:400;font-style:normal;font-display:block}
+
+/* Match the value editor confirmation to the current UI theme. */
+html:root body .graphdialog.comfier-centered-single-line > button {
+    background: var(--comfier-control-background, var(--comfier-button-bg, #242427)) !important;
+    border: 1px solid var(--comfier-button-frame, #aaa) !important;
+    color: var(--comfier-ui-text-paint, var(--comfier-ui-font, #fff)) !important;
+    -webkit-text-fill-color: currentColor !important;
+}
