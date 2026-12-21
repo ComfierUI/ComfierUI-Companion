@@ -1,8 +1,8 @@
 {
   "frontendVersion": "1.57.0",
-  "appVersion": "1.0.11-Dev",
-  "companionVersion": "1.0.11",
-  "buildId": "56e5f03d01b5bb2d1b91f05e7f1cd7491d175706974ee4a8a9d9e3c9889401a2",
+  "appVersion": "1.0.12-Dev",
+  "companionVersion": "1.0.12",
+  "buildId": "137d4935afb919c68408ea053ebdea1a42153b283f5be9b48d6b78877d8b4675",
   "sourceArchiveSha256": "029d25d3903dff77f12af79c228fb90dec6bb539a4aeb0cbb53a1ef6cb72cf16",
   "files": {
     "assets/3d-decomp-RjA0gFmA.js": "c30d491ffd3b8ef1bb380cd36f55042a7ef0aa0f6c283d8dd864260152bb9027",
@@ -1094,7 +1094,7 @@
     "fonts/inter-latin-italic.woff2": "c58f9d530baa7e96355f444502eca739d5eefa0f328f3d635b73648373214629",
     "fonts/inter-latin-normal.woff2": "2c295d99e26dcf357d4d01bcf270fd6924b600c9a13dd8c363ef114f4c6976fa",
     "fonts/materialdesignicons-webfont.woff2": "662fefa8f2f8a95c18588d21774789c107c64e771cbe65a69af46291c4311afc",
-    "index.html": "53fa60c75731ca492840ab69831f8a78cefec17195dc35e03d0b373a54d4a184",
+    "index.html": "92dd4de17d99075ca5ade8efb3d47e63778e6a0ba15ee0b24e49d12c9671859b",
     "licenses/fluent-system-icons-MIT.txt": "b0ede264c69a3568446ba6a6db6125d384e0d5c5aaa6d181d80665485ef7c74e",
     "materialdesignicons.min.css": "b97e443f675f2a89c93cf568c0e5d332ebaf195be5e20c89c37ce1e7a26f4721",
     "scripts/api.js": "bae88c6c84a1f58f7705ad70359652ebfedd33ca6f1247dbbfed3a703dcc3c0d",

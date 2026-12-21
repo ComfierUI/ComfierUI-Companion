@@ -3,21 +3,21 @@
   "modules": {
     "companion-core": {
       "id": "companion-core",
-      "versionCode": 1327,
+      "versionCode": 1328,
       "requires": {
-        "hosted-frontend": 1327
+        "hosted-frontend": 1328
       },
-      "bytes": 36652,
-      "sha256": "b33961fae01ecde09a0c4951572316881e27ff1994e24d1d246ae6478df92b65"
+      "bytes": 36638,
+      "sha256": "fbe71374e665e1bcadec1aed122939209a01a631dbd0915ddd32de0d87bdc128"
     },
     "hosted-frontend": {
       "id": "hosted-frontend",
-      "versionCode": 1327,
+      "versionCode": 1328,
       "requires": {
-        "companion-core": 1327
+        "companion-core": 1328
       },
-      "bytes": 23477681,
-      "sha256": "4b680076aab6dc7630b3d5323fabc1caa8b8792b6e261d7564a9a362d95e8f5d"
+      "bytes": 23477122,
+      "sha256": "1cbb435b32ca9c69c4ba6d166d556531831671d9db094b321bbcd23e9150a258"
     }
   }
 }

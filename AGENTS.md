@@ -104,7 +104,7 @@ Vertical lanes rotate the intact stock horizontal workflow bar (right +90°, lef
 
 # Current package
 
-ComfierUI Companion 1.0.2, paired with Android 1.0.2-Dev.
+ComfierUI Companion 1.0.12, paired with Android 1.0.12-Dev.
 Shared UI Editor/theme owners match the app. Preserve intentional host/Android
 canvas, resource monitor, workflow and download differences. Upgrade catalog
 remains empty. Historical notes and validation live in the separate notes ZIP.
