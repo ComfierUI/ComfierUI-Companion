@@ -26,7 +26,7 @@ LOG = logging.getLogger("ComfierUI-Companion")
 GATEWAY_HOST = "0.0.0.0"
 GATEWAY_PORT = 8147
 BACKEND = "http://127.0.0.1:8188"
-DISPLAY_TEST_VERSION = "1.0.12"
+DISPLAY_TEST_VERSION = "1.0.23"
 _registered = False
 _runner = None
 _site = None
@@ -540,7 +540,13 @@ async def _relay_http(request: web.Request) -> web.StreamResponse:
 
     target = _backend_url(request)
     headers = _backend_request_headers(request.headers)
-    if decoded_path.rstrip('/') == '/loras':
+    lm_script = (request.method == "GET" and decoded_path.startswith("/extensions/")
+                 and decoded_path.endswith("/autocomplete.js") and "Range" not in request.headers)
+    if lm_script:
+        headers = {k:v for k,v in headers.items() if k.lower() not in
+                   {"if-none-match", "if-modified-since", "accept-encoding"}}
+        headers["Accept-Encoding"] = "identity"
+    if decoded_path.rstrip('/') == '/loras': 
         headers['Accept-Encoding'] = 'identity'
     if request.method == "GET" and not any(request.headers.get(h) for h in ("Authorization", "Range", "Cache-Control")):
         ttl = _data_cache_ttl(request.path)
@@ -575,6 +581,17 @@ async def _relay_http(request: web.Request) -> web.StreamResponse:
                     if len(body) > 4 * 1024 * 1024 or not re.search(rb'<title[^>]*>[^<]*lora', body, re.I):
                         raise web.HTTPNotFound(text='LoRA Manager page is unavailable')
                     return web.Response(body=body, status=upstream.status, headers=response_headers)
+                if (lm_script and upstream.status == 200 and "javascript" in content_type
+                        and upstream.headers.get("Content-Encoding","identity") == "identity"):
+                    data = await upstream.read()
+                    if b"comfy-autocomplete-dropdown" in data and b"initPreviewTooltip" in data:
+                        # Set the external component option before its preview factory runs.
+                        data = re.sub(rb"(class AutoComplete\s*\{\s*constructor\([^)]*\)\s*\{[^{}]*?this\.options\s*=\s*\{.*?\}\s*;)",
+                                      rb"\1 this.options.showPreview = false;", data, count=1, flags=re.S)
+                        response_headers = {k:v for k,v in response_headers.items() if k.lower() not in
+                                            {"content-length","etag","last-modified","cache-control","content-md5"}}
+                        response_headers["Cache-Control"] = "no-store"
+                    return web.Response(body=data, headers=response_headers)
                 response = web.StreamResponse(
                     status=upstream.status,
                     reason=upstream.reason,

@@ -1,8 +1,8 @@
 {
   "frontendVersion": "1.57.0",
-  "appVersion": "1.0.12-Dev",
-  "companionVersion": "1.0.12",
-  "buildId": "137d4935afb919c68408ea053ebdea1a42153b283f5be9b48d6b78877d8b4675",
+  "appVersion": "1.0.23-Dev",
+  "companionVersion": "1.0.23",
+  "buildId": "12899324d5202212e08448de222e96b4c1554e154687aa11561b17fa7d8ace6b",
   "sourceArchiveSha256": "029d25d3903dff77f12af79c228fb90dec6bb539a4aeb0cbb53a1ef6cb72cf16",
   "files": {
     "assets/3d-decomp-RjA0gFmA.js": "c30d491ffd3b8ef1bb380cd36f55042a7ef0aa0f6c283d8dd864260152bb9027",
@@ -101,7 +101,7 @@
     "assets/GlobalToast-Dbc5NM-L.js": "c261bf0306c45d292335b28ea5917c2bcb87f651bfc6c50e648c2af70efae9d1",
     "assets/GlobalToast-Dbc5NM-L.js.map": "849ce25137c179eeaa50f3261c8eacb689bde16ea0d965e03a3c32561c6379ff",
     "assets/GraphView-BNQBQZli.css": "1a10ebfb7d792de739576fd6c5606e72efb0f17eb745afbc6cc184bf755e9bad",
-    "assets/GraphView-CjQc_8ZL.js": "546ec7c9c5ac0d564bc85c6219a68544628bc4b4d42720e0ae0b4855fa9b7644",
+    "assets/GraphView-CjQc_8ZL.js": "de970fac8b0463a3f8d9d3ad5357ebf7c894146baf2b757c8a24a39b242c0318",
     "assets/HdrViewerContent-04HfRZ96.js": "3833e4fb9580db93618be244a8848e044c5538004f415b772a699140458a47a6",
     "assets/HdrViewerContent-04HfRZ96.js.map": "c21de7b79b6d73e6d8efd02d6ab73d30d7b770eef9d68c93242633e13a7df3e4",
     "assets/ImperativePopover-CdNFQ3n2.js": "ba6abcbf41d742b97a91c89f64710d5bab8fe6e85259f53f887124629a2b0853",
@@ -587,7 +587,7 @@
     "assets/launchCancellationFlow-PTLnBbhW.js.map": "4155026a8186c8bb028ea021e387d6920feced0a22de67550dc86b1934a0e09d",
     "assets/layout-BZWBHixI.js": "689fdfa0c43651306ac966374851ab42188e96a41222bf2045f21890302e8b8e",
     "assets/layout-BZWBHixI.js.map": "3eeaff57e758c74b956377925cf3d886c158e55477db65f67c4494a4b6bb9c23",
-    "assets/layoutStore-CZsuzg91.js": "c67e96be06d3c928d19cd5a5259f7c0b02bf5cb7b90934715e541c455cfb39c8",
+    "assets/layoutStore-CZsuzg91.js": "57fd094ba5f4adca286e849d417c9f9ea9545efe09f39712b7c26bf85e465438",
     "assets/layoutStore-Nbgrgm8u.css": "3d6a8e472e0f9e0f6385dc08dc62c7765040b00806e4e543aae5ed58fb919c73",
     "assets/load-3d-ChaXqnVx.js": "fd3d961328b5841b2d0321d72932a9a9c5c592cc38783936855548e6d93f0993",
     "assets/load-3d-ChaXqnVx.js.map": "1a6ca0848b1a7f0646f1ac0ec20d8ce926d87c6bce2d1c8186ab098e5b07166d",
@@ -1094,7 +1094,7 @@
     "fonts/inter-latin-italic.woff2": "c58f9d530baa7e96355f444502eca739d5eefa0f328f3d635b73648373214629",
     "fonts/inter-latin-normal.woff2": "2c295d99e26dcf357d4d01bcf270fd6924b600c9a13dd8c363ef114f4c6976fa",
     "fonts/materialdesignicons-webfont.woff2": "662fefa8f2f8a95c18588d21774789c107c64e771cbe65a69af46291c4311afc",
-    "index.html": "92dd4de17d99075ca5ade8efb3d47e63778e6a0ba15ee0b24e49d12c9671859b",
+    "index.html": "0bcbc3787b3619c1040c5b6a45d6f15bb58a1d88fdf29224927d4973e5de1815",
     "licenses/fluent-system-icons-MIT.txt": "b0ede264c69a3568446ba6a6db6125d384e0d5c5aaa6d181d80665485ef7c74e",
     "materialdesignicons.min.css": "b97e443f675f2a89c93cf568c0e5d332ebaf195be5e20c89c37ce1e7a26f4721",
     "scripts/api.js": "bae88c6c84a1f58f7705ad70359652ebfedd33ca6f1247dbbfed3a703dcc3c0d",
@@ -1132,7 +1132,8 @@
     "scripts/utils.js": "2653b39109f80273decc3d95912be864c2cc25b6b5fe951d482bbd4bfad0bf09",
     "scripts/valueControl.js": "8432ec4af7f5e965cb8fbfb85fc693d072b180897531837d41f851ddd2d57866",
     "scripts/widgets.js": "e41e3ade032c3f4ee786df114402ab39f2e2f9a353f66196c6ba95ca693bf5da",
-    "assets/comfierKeyboardTheme.js": "ccf79bcfbc4f5b999b5d49fdb73ccc6b21abc2a029eea39ddf0da3f7feb59ca9"
+    "assets/comfierKeyboardTheme.js": "67485486fe813745301e4d68f2d8130c1930f1ad4866fbbb8fa08557a74b4592",
+    "assets/comfier-lora-input.js": "ee0a7e27adce29ec4995f28c0ec154c9500c646b4d5f178ff8b06a4265b8ad2d"
   },
   "baseAppArchiveSha256": "a9ea752f7092ae327ff32ce4a25d9fb7f344a1624c3ab055fb0b9f05bb010cfd",
   "syncBaseAppArchiveSha256": "8a37f64cdc0140ad0b7e036d6e75f28198f7cc88b4b93c755824b6d831c3bffe",

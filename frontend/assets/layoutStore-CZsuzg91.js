@@ -90045,7 +90045,7 @@ const themePng = (() => {
   // Use the same uploaded-file URL as native Appearance settings.
   let url=path===undefined ? (value ? settings.get(SETTING)||'' : '') : path;
   if(value && (!url || url.startsWith('data:')))url=await prepare(value);
-  if(window.ComfierApp?.setCanvasThemeImage){window.ComfierApp.setCanvasThemeImage(value||'');localStorage.removeItem(STORE);}
+  if(window.ComfierApp?.setCanvasThemeImage){if(!value && url && window.ComfierApp.useRemoteCanvas)window.ComfierApp.useRemoteCanvas();else window.ComfierApp.setCanvasThemeImage(value||'');localStorage.removeItem(STORE);}
   else if(value)localStorage.setItem(STORE,value);else localStorage.removeItem(STORE);
   source=value;
   activePath=url;
@@ -90053,6 +90053,11 @@ const themePng = (() => {
     if(source!==value || activePath!==url)return;
     await nativeGraphTheme.background?.();
     if(source!==value || activePath!==url)return;
+    if(!value && url && window.ComfierApp?.browserCanvas && window.__comfierCanvasImage?.portable){
+      window.__comfierCanvasImage.portable(url).then(image=>{
+        if(image && !source && activePath===url && settings.get(SETTING)===url)window.ComfierApp.browserCanvas(image);
+      }).catch(error=>console.warn('Canvas transfer unavailable',error));
+    }
     if(options.warnGallery && url && window.__comfierCanvasPreview?.enabled) warnGallery();
   });
  }
@@ -90134,7 +90139,11 @@ window.__comfierCanvasImage = (() => {
   pendingImage={url,promise,request};
   return promise;
  }
- function importFrames(value,redraw=true){frames=validate(value);localStorage.setItem(KEY,JSON.stringify(frames));if(redraw)paint();else lastPaint=null;}
+ function publishFrames(){
+  try{window.ComfierApp?.launcherFrames?.(JSON.stringify(frames));}catch(e){console.warn('Wallpaper framing unavailable',e);}
+ }
+ publishFrames();
+ function importFrames(value,redraw=true){frames=validate(value);localStorage.setItem(KEY,JSON.stringify(frames));publishFrames();if(redraw)paint();else lastPaint=null;}
  function cancel(){
   if(!session)return;
   const previous=session;session=null;imageRequest++;

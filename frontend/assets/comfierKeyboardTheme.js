@@ -23,9 +23,7 @@ export function cssColorToArgb(color, opacity = 1) {
 export function createKeyboardThemeBridge(studio) {
     if (!window.ComfierApp?.applyKeyboardTheme) return null;
     let timer=0,last="",status={state:"waiting",message:"Waiting for theme"};
-    const controls=new Set();
-    const render=()=>{for(const output of controls){if(!output.isConnected){controls.delete(output);continue;}output.textContent=status.message;}};
-    const update=value=>{try{status=typeof value==="string"?JSON.parse(value):value;render();}catch{}};
+    const update=value=>{try{status=typeof value==="string"?JSON.parse(value):value;}catch{}};
     window.addEventListener("comfier-keyboard-theme-status",event=>update(event.detail));
     update(window.ComfierApp.getKeyboardThemeStatus?.() || JSON.stringify(status));
     // Theme Studio already returns #RRGGBB[AA] with role transparency applied.
@@ -36,17 +34,19 @@ export function createKeyboardThemeBridge(studio) {
         container_background:cssColorToArgb(background()),
         container_frame:cssColorToArgb(studio.getAssignedColor("containerFrame") || "var(--interface-stroke,var(--border-color,#4e4e4e))"),
         ui_font:cssColorToArgb(studio.getAssignedColor("uiText") || "var(--color-base-foreground,var(--fg-color,#fff))")});
-    const send=force=>{
+    const send=(force)=>{
         clearTimeout(timer);timer=0;
-        try{const value=snapshot();if(force||value!==last||status.state!=="synced"){last=value;status={state:"pending",message:"Syncing keyboard theme…"};render();window.ComfierApp.applyKeyboardTheme(value);}}
+        try{const value=snapshot();if(force||value!==last||status.state!=="synced"){last=value;status={state:"pending"};window.ComfierApp.applyKeyboardTheme(value);}}
         catch(error){update({state:"error",message:String(error?.message||error)});}
     };
     return {
         changed(){clearTimeout(timer);timer=setTimeout(()=>send(false),180);},
         sync(){send(true);},
         installControl(parent){
-            const output=document.createElement("output");output.style.cssText="display:block;max-width:260px;font-size:12px;white-space:normal";
-            parent.append(output);controls.add(output);render();
+            const button=document.createElement("button");
+            button.type="button";button.textContent="Sync";
+            button.addEventListener("click",()=>send(true));
+            parent.append(button);
         }
     };
 }
