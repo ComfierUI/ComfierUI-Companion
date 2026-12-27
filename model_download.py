@@ -44,7 +44,7 @@ LOG = logging.getLogger("ComfierUI-Companion")
 ROUTE = "/comfierui/model-download"
 TASKS_ROUTE = "/comfierui/model-downloads"
 INFO_ROUTE = "/comfierui/capabilities"
-COMPANION_VERSION = "1.0.23"
+COMPANION_VERSION = "1.0.26"
 MAX_REDIRECTS = 8
 MAX_FILE_BYTES = 128 * 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
@@ -881,6 +881,32 @@ def _workflow_folder(request, subdirectory=""):
     return root, folder
 
 
+
+def _collect_host_graphs(root):
+    graphs, skipped = [], 0
+    for current, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not (Path(current)/d).is_symlink())
+        for name in sorted(files):
+            if name.startswith('.') or not name.lower().endswith('.json'):
+                continue
+            p = Path(current)/name
+            try:
+                if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(root):
+                    continue
+                content = p.read_text(encoding="utf-8-sig")
+                if not _workflow_graph(json.loads(content)):
+                    skipped += 1
+                    continue
+                graphs.append(dict(path=p.relative_to(root).as_posix(), content=content))
+            except (OSError, ValueError):
+                skipped += 1
+    return dict(files=graphs, skipped=skipped)
+
+
+async def _pull_graphs(request):
+    result = await asyncio.to_thread(_collect_host_graphs, _workflow_root(request))
+    return web.json_response(result, headers={"Cache-Control":"private, no-store"})
+
 async def _list_workflow_folders(request):
     root = _workflow_root(request)
     choices = [{"label": "workflows", "directory": "workflows", "subdirectory": ""}]
@@ -1035,6 +1061,7 @@ def register_routes() -> None:
     global _registered
     if _registered:
         return
+    PromptServer.instance.routes.get("/comfierui/host-workflows")(_pull_graphs)
     PromptServer.instance.routes.get("/comfierui/workflow-folders")(_list_workflow_folders)
     PromptServer.instance.routes.post("/comfierui/workflow-download-info")(_workflow_info)
     PromptServer.instance.routes.post("/comfierui/workflow-download")(_start_workflow)

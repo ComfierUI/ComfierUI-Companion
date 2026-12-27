@@ -1,9 +1,9 @@
-# ComfierUI Companion 1.0.23
+# ComfierUI Companion 1.0.26
 
 Companion serves the ComfierUI host frontend, UI Editor, themes, model downloads,
 workflow apps, notifications and host resource monitoring.
 
-The Downloads panel opens the Android repository browser in the app. Drag a Favorites handle to reorder sites or long-press a name to rename or delete it. With ComfierUI 1.0.23 on Android, UI Editor → Sync resends the active colors to compatible apps. Desktop users can share a theme through Profiles.
+The Downloads panel opens the Android repository browser in the app. Drag a Favorites handle to reorder sites or long-press a name to rename or delete it. With ComfierUI 1.0.26 on Android, UI Editor → Sync resends the active colors to compatible apps. Desktop users can share a theme through Profiles.
 
 ## Installation
 
