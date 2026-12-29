@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote, parse_qs
 
 import aiohttp
+from yarl import URL as RequestURL
 from aiohttp import web
 
 import folder_paths
@@ -44,7 +45,7 @@ LOG = logging.getLogger("ComfierUI-Companion")
 ROUTE = "/comfierui/model-download"
 TASKS_ROUTE = "/comfierui/model-downloads"
 INFO_ROUTE = "/comfierui/capabilities"
-COMPANION_VERSION = "1.0.29"
+COMPANION_VERSION = "1.0.30"
 MAX_REDIRECTS = 8
 MAX_FILE_BYTES = 128 * 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
@@ -73,7 +74,13 @@ ALLOWED_DIRECTORIES = {
 }
 
 ALLOWED_EXTENSIONS = {".safetensors", ".sft", ".ckpt", ".pth", ".pt", ".gguf", ".bin", ".onnx"}
-INITIAL_HOSTS = {"huggingface.co", "civitai.com", "civitai.red", "github.com"}
+# Match the packaged repository catalog. Keep authentication-only sites out.
+INITIAL_HOSTS = {"huggingface.co", "hf.co", "civitai.com", "civitai.red",
+                 "github.com", "githubusercontent.com", "modelscope.ai", "modelscope.cn",
+                 "kaggle.com", "openmodeldb.info", "ollama.com"}
+def _provider(host):
+    return any(host == root or host.endswith("." + root) for root in INITIAL_HOSTS)
+
 
 _active_targets: set[Path] = set()
 _tasks: set[asyncio.Task] = set()
@@ -182,15 +189,15 @@ def _safe_initial_url(value: object) -> str:
     url = value.strip()
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or host not in INITIAL_HOSTS:
+    if parsed.scheme != "https" or parsed.username is not None or parsed.port not in (None,443) or not _provider(host):
         raise web.HTTPBadRequest(text="Unsupported model download host")
-    if host == "huggingface.co" and "/resolve/" not in parsed.path:
+    if host in {"huggingface.co","www.huggingface.co","hf.co"} and "/resolve/" not in parsed.path and not parsed.path.startswith("/api/"):
         raise web.HTTPBadRequest(text="Unsupported Hugging Face download URL")
     if host in {"civitai.com", "civitai.red"} and not (
         parsed.path.startswith("/api/download/") or parsed.path.startswith("/api/v1/")
     ):
         raise web.HTTPBadRequest(text="Unsupported Civitai download URL")
-    if host == "github.com" and "/releases/download/" not in parsed.path:
+    if host == "github.com" and not any(part in parsed.path for part in ("/releases/download/","/releases/latest/download/","/raw/")):
         raise web.HTTPBadRequest(text="Unsupported GitHub download URL")
     return url
 
@@ -228,8 +235,10 @@ def _normalize_model_url(value):
         raise web.HTTPBadRequest(text="Missing model URL")
     url = value.strip()
     parsed = urlparse(url)
-    if parsed.hostname == "huggingface.co":
-        url = url.replace("/blob/", "/resolve/", 1)
+    if parsed.hostname in {"huggingface.co","www.huggingface.co","hf.co","github.com"}:
+        target = "/raw/" if parsed.hostname == "github.com" else "/resolve/"
+        path = re.sub(r"^(/(?:datasets/|spaces/)?[^/]+/[^/]+)/blob/", lambda m:m[1]+target, parsed.path)
+        url = parsed._replace(path=path,fragment="").geturl()
     if parsed.hostname in {"civitai.com", "civitai.red"} and re.fullmatch(r"/models/\d+(?:/[^/]*)?/?", parsed.path):
         version = parse_qs(parsed.query).get("modelVersionId", [None])[0]
         if version and version.isdigit():
@@ -241,7 +250,13 @@ def _normalize_model_url(value):
 
 async def _url_model_file(value, session_headers=None):
     url = _normalize_model_url(value)
-    candidate = unquote(Path(urlparse(url).path).name)
+    parsed = urlparse(url)
+    params = parse_qs(parsed.query)
+    candidate = unquote(Path(parsed.path).name)
+    for key in ("FilePath","filename","file"):
+        if params.get(key) and Path(params[key][0]).suffix.lower() in ALLOWED_EXTENSIONS:
+            candidate = PurePosixPath(params[key][0]).name
+            break
     if Path(candidate).suffix.lower() in ALLOWED_EXTENSIONS:
         return url, _safe_filename(candidate)
     try:
@@ -286,14 +301,15 @@ async def _validated_download_response(
     for _ in range(MAX_REDIRECTS + 2):
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
-        if parsed.scheme != "https" or not host or not await _host_is_public(host):
+        if parsed.scheme != "https" or parsed.username is not None or not host or not await _host_is_public(host):
             raise RuntimeError("Download redirected to an unsafe address")
         headers = dict(original_headers)
         if (parsed.scheme, parsed.hostname, parsed.port) != (origin.scheme, origin.hostname, origin.port):
             headers.pop("Cookie", None)
             headers.pop("Authorization", None)
         response = await session.get(
-            url, allow_redirects=False, headers=headers or None
+            RequestURL(url, encoded=True) if url.isascii() and " " not in url else url,
+            allow_redirects=False, headers=headers or None
         )
         if response.status in {301, 302, 303, 307, 308}:
             location = response.headers.get("Location")
@@ -473,7 +489,7 @@ def _browser_session_headers(value: object, url: object) -> dict:
     if not isinstance(value, dict) or not isinstance(url, str):
         raise web.HTTPBadRequest(text="Invalid browser download session")
     host = (urlparse(url).hostname or "").lower()
-    if host not in {"huggingface.co", "civitai.com", "civitai.red"}:
+    if not _provider(host):
         raise web.HTTPBadRequest(text="Browser sessions are limited to model providers")
     result = {}
     for source, header, limit in [("cookie", "Cookie", 16384), ("userAgent", "User-Agent", 1024)]:
@@ -907,6 +923,43 @@ async def _pull_graphs(request):
     result = await asyncio.to_thread(_collect_host_graphs, _workflow_root(request))
     return web.json_response(result, headers={"Cache-Control":"private, no-store"})
 
+def _favorite_entries(entries):
+    if not isinstance(entries,list):
+        raise web.HTTPBadRequest(text="Expected a list of repository favorites")
+    result={}
+    for item in entries:
+        if not isinstance(item,dict): continue
+        url=item.get("url")
+        if not isinstance(url,str): continue
+        try:
+            parsed=urlparse(url)
+            if parsed.scheme!="https" or parsed.username is not None or not _provider(parsed.hostname or ""): continue
+        except ValueError:
+            continue
+        title=item.get("title")
+        result.setdefault(url,dict(url=url,title=title if isinstance(title,str) and title else parsed.hostname))
+    return list(result.values())
+
+
+async def _repository_favorites(request):
+    location=PromptServer.instance.user_manager.get_request_user_filepath(request,"comfier-repository-favorites.json")
+    if not location: raise web.HTTPBadRequest(text="Unknown user")
+    path=Path(location)
+    incoming=[]
+    if request.method=="POST":
+        if request.content_type!="application/json": raise web.HTTPUnsupportedMediaType()
+        incoming=_favorite_entries(await request.json())
+    # Read and append without yielding so concurrent clients cannot overwrite each other.
+    entries=json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if incoming:
+        entries=_favorite_entries(entries+incoming)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",delete=False,dir=path.parent) as tmp:
+            json.dump(entries,tmp)
+        os.replace(tmp.name,path)
+    return web.json_response(_favorite_entries(entries),headers={"Cache-Control":"private, no-store"})
+
+
 async def _list_workflow_folders(request):
     root = _workflow_root(request)
     choices = [{"label": "workflows", "directory": "workflows", "subdirectory": ""}]
@@ -1061,6 +1114,8 @@ def register_routes() -> None:
     global _registered
     if _registered:
         return
+    PromptServer.instance.routes.get("/comfierui/repository-favorites")(_repository_favorites)
+    PromptServer.instance.routes.post("/comfierui/repository-favorites")(_repository_favorites)
     PromptServer.instance.routes.get("/comfierui/host-workflows")(_pull_graphs)
     PromptServer.instance.routes.get("/comfierui/workflow-folders")(_list_workflow_folders)
     PromptServer.instance.routes.post("/comfierui/workflow-download-info")(_workflow_info)

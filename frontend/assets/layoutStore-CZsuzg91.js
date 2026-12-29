@@ -94141,12 +94141,13 @@ function createLayoutEditor(host) {
 	function groupsSelected() {
 		return (draft[mode()] || []).filter((g) => selectedGroups.has(g.id));
 	}
-	function targets(buttons = selectionKind === "button") {
-		const views = acrossViews ? Object.values(draft) : [draft[mode()]];
+	function targets(buttons = selectionKind === "button", monitorColorsOnly = false) {
+		const views = acrossViews || monitorColorsOnly ? Object.values(draft) : [draft[mode()]];
 		const out = [];
 		for (const groups of views) for (const g of groups || []) if (buttons) {
 			for (const id of picked) if (g.items.includes(id)) {
-				g.buttonStyles ||= {};
+                if(monitorColorsOnly && !acrossViews && groups !== draft[mode()] && !id.endsWith(":host-resources"))continue;
+                g.buttonStyles ||= {};
 				out.push({
 					g,
 					id,
@@ -94163,7 +94164,9 @@ function createLayoutEditor(host) {
 	}
 	function property(key, value, defaults = false, repaint = true) {
 		change(() => {
-			for (const t of targets()) if (defaults) {
+			const sync = !defaults && selectionKind==="button" && [...picked].some(id=>id.endsWith(":host-resources")) &&
+                ["monitorPalettes","monitorTextColor","background","frameColor","iconColor"].includes(key);
+            for (const t of targets(selectionKind==="button",sync)) if (defaults) {
 				const next = { ...t.g.buttonDefaults };
 				if (value === void 0) delete next[key];
 				else next[key] = value;
@@ -94328,13 +94331,14 @@ function createLayoutEditor(host) {
 		const paletteRow = document.createElement("label");
 		paletteRow.textContent = "Fill palette";
 		paletteRow.appendChild(inspectorChoice({label: "Monitor fill palette", value: monitorPaletteKey,
-			options: order.map(value => ({value, label: labels[value]})),
+			options: [{value:"all",label:"Theme all"}, ...order.map(value => ({value, label: labels[value]}))],
 			onChange: value => { monitorPaletteKey = value; paintInspector(); }
 		}));
 		colors.appendChild(paletteRow);
-		const palette = model.monitorPalette(settings, monitorPaletteKey);
+		const all = monitorPaletteKey === "all";
+        const palette = model.monitorPalette(settings, all ? order[0] : monitorPaletteKey);
 		const hint = document.createElement("p");
-		hint.textContent = "Use the color picker above, then tap a fill: Low <50, Medium 50–79, High ≥80 (% or °C).";
+		hint.textContent = "Colors sync across all views. Choose a color, then tap a fill: Low <50, Medium 50–79, High ≥80 (% or °C).";
 		colors.appendChild(hint);
 		[
 			"Low",
@@ -94344,12 +94348,22 @@ function createLayoutEditor(host) {
 			const row = document.createElement("div");
 			row.className = "ufu-buttons";
 			const swatch = document.createElement("span");
-			swatch.textContent = palette[index];
-			swatch.style.borderLeft = "12px solid " + palette[index];
+			const mixed=all && order.some(key=>model.monitorPalette(settings,key)[index]!==palette[index]);
+            swatch.textContent = mixed ? "Mixed" : palette[index];
+			swatch.style.borderLeft = "12px solid " + (mixed ? "transparent" : palette[index]);
 			row.appendChild(swatch);
 			const apply = button(row, label, () => {
-				const next = [...palette];
-				next[index] = picker.value();
+				if(all){
+                    const palettes={...settings.monitorPalettes};
+                    for(const key of model.monitorKeys){
+                        palettes[key]=[...model.monitorPalette(settings,key)];
+                        palettes[key][index]=picker.value();
+                    }
+                    property("monitorPalettes",palettes);
+                    return;
+                }
+                const next = [...palette];
+                next[index] = picker.value();
 				property("monitorPalettes", {
 					...settings.monitorPalettes,
 					[monitorPaletteKey]: next
@@ -94359,7 +94373,6 @@ function createLayoutEditor(host) {
 			apply.setAttribute("aria-label", "Apply " + label.toLowerCase() + " fill color");
 			colors.appendChild(row);
 		});
-		button(colors, "Set All monitor palettes", () => property("monitorPalettes", Object.fromEntries(model.monitorKeys.map((key) => [key, [...palette]]))));
 		button(colors, "Reset monitor palettes", () => property("monitorPalettes", void 0));
 		const textRow = document.createElement("div");
 		textRow.className = "ufu-buttons";
@@ -94444,7 +94457,8 @@ function createLayoutEditor(host) {
 			paintInspector();
 			if (isButton ? multiButtons : multiContainers) hideInspector();
 		}).setAttribute("aria-pressed", String(isButton ? multiButtons : multiContainers));
-		button(body, "Apply appearance across all views", applyAppearanceAcrossViews);
+		if(!(isButton && picked.size===1 && [...picked][0].endsWith(":host-resources")))
+            button(body, "Apply appearance across all views", applyAppearanceAcrossViews);
 		const tabs = document.createElement("div");
 		tabs.className = "ufu-buttons ufu-editor-tabs";
 		body.appendChild(tabs);

@@ -1,3 +1,4 @@
+import { createRepositoryDropdown, repositoryCatalog } from "./repository-dropdown.js";
 import { nativeGraphTheme, graphDecorationsEnabled, graphPerformance } from "./layoutStore-CZsuzg91.js";
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./WidgetButton-xHDOdGqy.js","./rolldown-runtime-xtsTai4I.js","./vendor-vue-core-C1utdb0s.js","./Button-j0oCzR82.js","./vendor-other-BPEcPQTD.js","./vendor-three-DQpYrwAh.js","./vendor-zod-TMj9Wsdv.js","./vendor-tiptap-BT_4t92m.js","./vendor-reka-ui-tdehH9A1.js","./src-DI1bBfrb.js","./widgetPropFilter-RwwBg40l.js","./vendor-other-DODGPXtn.css","./WidgetInputText-DG6u1l9w.js","./Input-Cx8jjgHK.js","./Loader-CwKhrtFX.js","./vendor-i18n-BZvE7WBQ.js","./layout-BZWBHixI.js","./WidgetLayoutField-BUL5w3Gs.js","./widgetTypes-CisWqKm9.js","./WidgetInputNumber-GkdyDoWq.js","./NumberFieldInput-CILJZ6M6.js","./Slider-eQb4a5yt.js","./vendor-vueuse-BxKIIsKg.js","./WidgetInputNumberInput-DNJPeCnS.js","./ScrubableNumberInput-D-uu5ru4.js","./WidgetWithControl-CY9DWnWx.js","./vendor-datadog-DudeEV66.js","./Popover-D5AU3m-q.js","./useModalLiftedZIndex-BuehUvPe.js","./vendor-primevue-C3d0HJ53.js","./WidgetToggleSwitch-c_woab8T.js","./Switch-BAw3-YcG.js","./ToggleGroupItem-Da4A26JJ.js","./toggle-group-B0brfUuj.js","./WidgetSelect-CviByFG5.js","./layoutStore-CZsuzg91.js","./requestAuth-YeU5GIXc.js","./telemetry-IkzvF0TI.js","./api-Bt-fGt5a.js","./zod.gen-C09SPgBJ.js","./vendor-axios-QnwcNXlY.js","./vendor-sentry-zSXGkMPN.js","./reportError-LG-zfbNw.js","./hostTelemetryEnabled-BZ3GL1Cu.js","./remoteConfig-DwMQrLli.js","./vendor-firebase-B37L--zT.js","./toastStore-CTfykAzG.js","./types-t0xJOOCt.js","./desktopHostSession-IrokPizE.js","./i18n-C3J-ToPr.js","./formatUtil-DuxXRy1z.js","./commands-BcZ6fU3-.js","./main-BfqkkuXX.js","./nodeDefs-CFOSmIZi.js","./settings-B3DInspu.js","./comfyApi-CYSC9hA6.js","./types-ColLjFnz.js","./useFeatureFlags-DAoj_aDd.js","./dialog.variants-PsJk1wgr.js","./ssoRequired-BkQMvdnz.js","./dialogStore-B0GYyals.js","./DialogPortal-B3D-ZhO6.js","./refreshRemoteConfig-D9UzqP0h.js","./systemStatsStore-3gc4cifl.js","./useImageQuiet-Ded8W_Zd.js","./vendor-markdown-CtxqRwKg.js","./colorUtil-BzdMMd-Y.js","./vendor-yjs-D9X62SBd.js","./markdownRendererUtil-6g3t5X63.js","./downloadUtil-Bysc7OZ_.js","./SingleSelect-CS2DGZzk.js","./SelectValue-BYMnIcxq.js","./_plugin-vue_export-helper-DEKQMRQ4.js","./creditsUtil-BWj6bywK.js","./useExternalLink-CXT6uu6Z.js","./envUtil-2Z8ainL3.js","./assetPreviewUtil-Bh4f-cpr.js","./ImperativePopover-CdNFQ3n2.js","./outputAssetUtil-Crtu5rBo.js","./layoutStore-Nbgrgm8u.css","./WidgetColorPicker-DdAO9BQ-.js","./ColorPicker-D34wwQO7.js","./WidgetTextarea-GXW_4hSB.js","./Textarea-r-a2mhot.js","./useMoreOptionsMenu-aa1PS45F.js","./Checkbox-CimVrKfM.js","./WidgetChart-2ApwwqFI.js","./vendor-chart-Wj6K1UjP.js","./WidgetImageCompare-BstVe7w_.js","./savedImageUrls-D0kAiNeX.js","./WidgetGalleria-HaGpvYxe.js","./WidgetMarkdown-DfQsj7Kg.js","./WidgetTextPreview-CLL1kcT2.js","./WidgetTextPreview-Dd8GpNOT.js","./WidgetLegacy-Cn7HmuSW.js","./WidgetLegacy-CPLaCTkr.js","./WidgetRecordAudio-QL1Zz4-Q.js","./audioService-CB9cyIF6.js","./AudioPreviewPlayer-xh5rtTkW.js","./AudioPreviewPlayer-DKQYcmJf.js","./Load3D-DiLVPOd4.js","./Load3D-wteGUp-H.js","./menuBarStyles-Dl-y7eUi.js","./AnimationControls-yykLVfiH.js","./Popover-CvXi6yxa.js","./PopoverContent-0k_uVDfE.js","./Load3dViewerContent-BG4TFQvW.js","./load3dService-B4-ohLYW.js","./Viewport3d-1i6ZJT8U.js","./useClickDragGuard-C9dEHod_.js","./useLoad3dViewer-Cv7HNH2I.js","./nodeTypes-CU2vW7lJ.js","./load3dViewerDialog-cvuuBJel.js","./useLoad3d-BeiAY6wy.js","./Load3dViewerContent-CJV2G9XD.css","./Load3DAdvanced-CfiRYleY.js","./Load3DAdvanced-DTiiKDZ_.js","./CameraInfo-C2ajCRw-.js","./CameraInfo-DDXRkhSt.js","./cameraTransform-a83Tjky1.js","./orbitDragMath-BBRzJ8Sz.js","./CameraAngle-DV4cyJqb.js","./widgetBridge-CMvdkhjP.js","./WidgetImageCrop-DSzu6TFR.js","./WidgetBoundingBox-DJK_vV6D.js","./useUpstreamValue-8u8bRmGL.js","./useImageCrop-m6o0bL9k.js","./WidgetBoundingBox-BejREvAU.js","./WidgetCurve-DXfXdTxl.js","./curveUtils-CMFtfKRr.js","./histogramUtil-nwm_kqcs.js","./WidgetPainter-MRSepiNX.js","./WidgetCompositor-CV3ZK7Xm.js","./useCompositorLayers-DOjMhGtA.js","./useLayerEditorSession-K0QHcdu3.js","./WidgetRange-DWScaIPk.js","./useRangeEditor-CWDD5mNu.js","./WidgetBoundingBoxes-DdSve25g.js","./PaletteSwatchRow-8X2kKo8Z.js","./WidgetVideoEdit-DtBGT3u2.js","./Skeleton-gXY6B2Cf.js","./useRetryableMediaSrc-CJ3qVUbY.js","./WidgetColors-DBJfp5sh.js","./WidgetResolutionPreview-7A1bUGJV.js","./WidgetDynamicGroupRow-Dk6TSl7z.js","./AboutPanel-CCJu_GJd.js","./TabsTrigger-ZqeJfaak.js","./Badge-DXbmxSwq.js","./CreditsPanel-Dahddkku.js","./CreditsPanel-eD1Qayu-.js","./Message-NRJmn_pf.js","./Spinner-B79hMIoc.js","./Pagination-BWDSswkE.js","./TableRow-DTbUSGOo.js","./UserPanel-DYSQnGdR.js","./UserAvatar-DqyB8UsY.js","./WorkspaceSettingsPanelContent-DAZ5oNiy.js","./useWorkspaceTierLabel-DjgGD1WF.js","./useScheduledPlanChange-CVxwCKxQ.js","./inviteLinks-C2Ae4GP6.js","./numberUtil-BOSqkNWN.js","./WorkspaceSettingsPanelContent-D6QqJnzL.css","./SecretsPanel-DPt4BW-h.js","./FieldLabel-4kD4Yi7G.js","./FieldDescription-B1neEBHX.js","./PasswordInput-B9my8iEe.js","./InputGroupInput-BndLl3Nb.js","./dateTimeUtil-Dbo04jgD.js","./DialogClose-B8cFZwt-.js","./vRekaZIndex-CMI8sjMU.js","./SkillPacksPanel-lnOzJIwn.js","./skillPacksStore-BL-orGxm.js","./KeybindingPanel-BJpxJcsz.js","./ContextMenu-DHbt-unn.js","./tableUtils-CkWMmXgy.js","./ExtensionPanel-Cxn9K1ez.js","./ServerConfigPanel-DqnE6j46.js","./serverConfigStore-C46jKwFb.js","./RadioGroupItem-BgZ8b2ud.js","./LocalRunButtonWrapper-B7AA3bvD.js","./ComfyQueueButton-D9P1_hG_.js","./ButtonGroup-3C49arG4.js","./ComfyQueueButton-D1fvqmmc.css","./CurrentUserPopoverWorkspace-BDBZtaPi.js","./WorkspaceProfilePic-C1aA3F8q.js","./SubscribeButton-Dtw_BkMs.js","./WorkspaceSwitcherPopover-QMYpYCxW.js","./useWorkspaceSwitch-BOUfRKSR.js","./useDeployToComfyApiDialog-qDpsLxSq.js","./Video-nu2vO3z7.js","./useShareDialog-YyIQ5Jc3.js","./ComfyHubPublishDialog-Eg5J-OAB.js","./workflowShareService-D2WyTi0Z.js","./AgentConsentCard-bVouKdK7.js","./Load3dViewerContent-D5MlSQri.js","./HdrViewerContent-04HfRZ96.js","./hdrFormatUtil-CnRXb_Cj.js","./useLayerEditor-C1ffXZjI.js","./releaseStore-DqREY1M7.js","./releaseStore-B6qG7vPh.js","./MediaVideoTop-wbhXs9X5.js","./VideoPlayOverlay-CUVI1921.js","./MediaAudioTop-BGJkkkoQ.js","./WaveAudioPlayer-C5w_71Xk.js","./MediaImageTop-DJowNyfq.js","./Media3DTop-C1PopDQt.js","./MediaTextTop-BBHPZ9FI.js","./useTextFileContent-XxRImuXq.js","./MediaOtherTop-D0NSgs9g.js","./Preview3d-BWG3gFwY.js","./useDismissableOverlay-CfA0qMz7.js"])))=>i.map(i=>d[i]);
 import { a as __toESM, r as __name } from "./rolldown-runtime-xtsTai4I.js";
@@ -23036,6 +23037,23 @@ var AppSettingsPanel_default = /* @__PURE__ */ defineComponent({
 //#endregion
 //#region src/comfier/downloads.js
 function createDownloads(host, managerStore) {
+    function suggestedModelName(value) {
+        try {
+            const url=new URL(value);
+            const file=url.searchParams.get("FilePath") || url.searchParams.get("filename") ||
+                url.searchParams.get("file") || decodeURIComponent(url.pathname.split("/").pop());
+            const name=file.split("/").pop();
+            if(!/[\\:\x00-\x1f]/.test(name) && /\.(safetensors|gguf|bin|pt|pth|sft|ckpt|onnx|pte|zip)$/i.test(name))return name;
+        } catch {}
+        return "";
+    }
+    function submittedName(){
+        const name=urlName.value.trim();
+        if(!name || urlTarget.value!=="models")return name;
+        const original=browserContext?.name || suggestedModelName(urlInput.value.trim());
+        const ext=original?.match(/\.(safetensors|gguf|bin|pt|pth|sft|ckpt|onnx|pte|zip)$/i);
+        return ext && !name.includes(".") ? name+ext[0] : name;
+    }
 	const jobs = window.__comfierRuntime.scope("downloads");
 	const requests = window.__comfierDocument.requests();
 	const pollRequests = window.__comfierDocument.requests();
@@ -23053,7 +23071,24 @@ function createDownloads(host, managerStore) {
         if(!response.ok)throw Error(await response.text());const result=await response.json();wake();return result;
     }
 	let browserContext = null;
-	let repositoryChoice = null;
+	let repositoryDropdown = null;
+    let repositorySites = [];
+    let desktopFavorites;
+    async function favoriteRequest(items){
+        const options={credentials:"same-origin",cache:"no-store"};
+        if(items)Object.assign(options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(items)});
+        const response=await fetchOwned("/comfierui/repository-favorites",options);
+        if(!response.ok)throw Error("Unable to reach Companion favorites.");
+        return await response.json();
+    }
+    async function publishFavorites(items){
+        try{
+            const merged=await favoriteRequest(items);
+            if(stopped)return;
+            desktopFavorites?.update(merged.map(item=>({label:item.title,id:item.url})));
+            urlMessage(merged.length+" Companion favorites · merged");
+        }catch(e){urlMessage(e.message);}
+    }
 	let workflowChoice = null;
 	let browserSessionSupported = false;
 	let urlPanel = null;
@@ -23208,7 +23243,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		if (urlStatus) urlStatus.textContent = message;
 	}
 	function closeUrlPanel() {
-		urlTarget?.close(); urlFolders?.close();
+		urlTarget?.close(); urlFolders?.close(); repositoryDropdown?.close(); desktopFavorites?.close();
 		host.closeForm();
 		return true;
 	}
@@ -23227,24 +23262,44 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		urlBody.append(heading);
 		const repos = document.createElement("div");
 		repos.className = "comfier-download-url-options";
-		repos.style.marginBottom = "10px";
-		for (const [site, label] of [
-			["civitai", "Civitai"],
-			["github", "Github"],
-			["hf", "Huggingface"]
-		]) {
-			const button = document.createElement("button");
-			button.type = "button";
-			button.textContent = label;
-			button.style.flex = "1";
-			button.addEventListener("click", () => browseRepository(site));
-			repos.append(button);
-		}
+		repos.style.marginBottom = "10px";repos.style.alignItems="flex-start";repos.style.flexWrap="wrap";
+        repositoryDropdown=createRepositoryDropdown({label:"Sites",options:[],onBack:registerBackDismiss,onSelect:site=>browseRepository(site)});
+        repositoryDropdown.element.style.flex="1";repos.append(repositoryDropdown.element);
+        repositoryCatalog().then(sites=>{if(stopped)return;repositorySites=sites;repositoryDropdown?.update(sites);}).catch(error=>{if(!stopped)urlMessage(error.message);});
         const resumeBrowser=document.createElement("button");resumeBrowser.type="button";resumeBrowser.textContent="Resume Browsing";resumeBrowser.style.flex="1";
         resumeBrowser.hidden=!window.ComfierApp?.hasModelRepositorySession?.();
         resumeBrowser.addEventListener("click",()=>window.ComfierApp?.resumeModelRepository?.());repos.append(resumeBrowser);
         browserResumeButton=resumeBrowser;
 		urlBody.append(repos);
+        if(window.ComfierApp?.openRepositoryFavorites){
+            const favorites=document.createElement("button");
+            favorites.type="button"; favorites.textContent="Favorites";
+            favorites.onclick=()=>window.ComfierApp.openRepositoryFavorites();
+            repos.append(favorites);
+            if(window.ComfierApp.getWorkspaceMode?.()==="hosted" && window.ComfierApp.syncRepositoryFavorites){
+                const sync=document.createElement("button");
+                sync.type="button";sync.textContent="Sync favorites with desktop";
+                sync.onclick=async()=>{try{
+                    const remote=await favoriteRequest();
+                    if(!stopped)window.ComfierApp.syncRepositoryFavorites(JSON.stringify(remote));
+                }catch(e){urlMessage(e.message);}};
+                urlBody.append(sync);
+            }
+        }else if(!window.ComfierApp && !deviceModels()){
+            desktopFavorites=createRepositoryDropdown({label:"Favorites",options:[],onBack:registerBackDismiss,
+                onSelect:url=>window.open(url,"_blank","noopener,noreferrer")});
+            desktopFavorites.element.style.flex="1";repos.append(desktopFavorites.element);
+            const add=document.createElement("button");add.type="button";add.textContent="Save URL to favorites";
+            add.onclick=()=>{
+                try{
+                    const url=new URL(urlInput.value.trim());
+                    if(url.protocol!=="https:"||url.username||url.password||!repositorySites.some(site=>site.hosts.some(h=>url.hostname===h||url.hostname.endsWith("."+h))))throw Error();
+                    const title=window.prompt("Favorite title",url.hostname+url.pathname);
+                    if(title?.trim())publishFavorites([{url:url.href,title:title.trim()}]);
+                }catch{urlMessage("Paste an allowed HTTPS repository link first.");}
+            };
+            urlBody.append(add);
+        }
 		const form = document.createElement("form");
 		urlBody.append(form);
 		urlInput = document.createElement("input");
@@ -23338,6 +23393,44 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		urlDownloadButton.className = "comfier-download-url-submit";
 		urlDownloadButton.textContent = "Download";
 		form.append(urlDownloadButton);
+        if(window.ComfierApp?.getWorkspaceMode?.()==="hosted"){
+          const pull=document.createElement("button");
+          pull.type="button";
+          pull.className="comfier-download-url-submit";
+          pull.textContent="Import host workflows to device";
+          form.append(pull);
+          pull.onclick=async()=>{
+            pull.disabled=true;
+            let added=0, skipped=0;
+            try{
+              urlMessage("Reading host workflows…");
+              const response=await fetchOwned("/comfierui/host-workflows",{credentials:"same-origin",cache:"no-store"});
+              if(!response.ok)throw Error("Check connection and update Companion.");
+              const payload=await response.json();
+              if(stopped||window.ComfierApp.getWorkspaceMode()!=="hosted")return;
+              skipped=payload.skipped||0;
+              const call=q=>JSON.parse(window.ComfierApp.sharedWorkflowRequest(JSON.stringify(q)));
+              for(const file of payload.files){
+                if(!file.path||file.path.split("/").some(p=>!p||p.startsWith(".")||p.includes("\\"))){skipped++;continue}
+                const base="workflows/Host/"+file.path.slice(0,-5);
+                let n=0;
+                while(true){
+                  const path=base+(n?" ("+n+")":"")+".json";
+                  const old=call({action:"read",path});
+                  if(old.status===200){if(old.body===file.content){skipped++;break}n++;continue}
+                  if(old.status!==404)throw Error("Cannot read device workflows");
+                  const write=call({action:"write",path,content:file.content,overwrite:false});
+                  if(write.status!==200)throw Error("Could not save "+file.path);
+                  added++;break;
+                }
+              }
+              try{await useWorkflowStore().syncWorkflows()}catch{}
+              urlMessage(added+" imported to workflows/Host · "+skipped+" duplicate or invalid. Refresh Workflows to see changes.");
+            }catch(error){urlMessage(added+" imported. "+error.message)}
+            finally{pull.disabled=false}
+          };
+        }
+
 		urlStatus = document.createElement("p");
 		urlStatus.setAttribute("role", "status");
 		urlBody.append(urlStatus);
@@ -23357,10 +23450,10 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 						url: urlInput.value.trim(),
 						...folder,
 						...browserContext && browserContext.url === urlInput.value.trim() ? {
-							browserSession: browserContext.session,
+							browserSession: browserSessionSupported ? browserContext.session : undefined,
 							...browserContext.name ? { name: browserContext.name } : {}
 						} : {},
-						...urlName.value.trim() ? { name: urlName.value.trim() } : {}
+						...urlName.value.trim() ? { name: submittedName() } : {}
 					})
 				});
 				if (!response.ok) throw Error(await response.text() || "Download failed");
@@ -23489,7 +23582,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	async function openUrlPanel(trigger) {
 		if (stopped) return;
 		ensureUrlPanel();
-		host.openForm(trigger);
+        if(desktopFavorites)favoriteRequest().then(items=>desktopFavorites?.update(items.map(x=>({label:x.title,id:x.url})))).catch(e=>{if(!stopped)urlMessage(e.message);});
+        host.openForm(trigger);
 		browserSessionSupported = false;
 		urlMessage(deviceModels() ? "Loading device folders…" : "Loading host folders…");
 		try {
@@ -23518,6 +23612,10 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		const url = urlInput?.value.trim();
 		const generation = ++filenameGeneration;
 		if (!url || stopped || filenameEdited) return;
+        if(urlTarget.value==="models"){
+            const suggested=suggestedModelName(url);
+            if(suggested){urlName.value=suggested;urlMessage("Edit the filename if needed, then press Download.");return;}
+        }
 		try {
 			const response = await fetchOwned(urlTarget.value === "custom_nodes" ? "/comfierui/extension-info" : urlTarget.value === "workflows" ? "/comfierui/workflow-download-info" : "/comfierui/model-download-info", {
 				method: "POST",
@@ -23525,7 +23623,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					url,
-					...browserContext?.url === url ? { browserSession: browserContext.session } : {}
+					...browserContext?.url === url ? { browserSession: browserSessionSupported ? browserContext.session : undefined } : {}
 				})
 			});
 			if (!response.ok) {
@@ -23567,15 +23665,6 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		setOpen(true);
 		wake();
 	}
-	const repositoryPreferenceKey = "comfier.repository.civitai.v1";
-	function repositoryPreference() {
-		try {
-			const value = localStorage.getItem(repositoryPreferenceKey);
-			return ["red", "blue"].includes(value) ? value : "ask";
-		} catch (_) {
-			return "ask";
-		}
-	}
 	function openRepository(site) {
 		if (typeof window.ComfierApp?.openModelRepository === "function") {
 			const button = document.querySelector(".comfier-download-url-body button");
@@ -23592,61 +23681,11 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 			}));
 			return;
 		}
-		const url = site === "github" ? "https://github.com/explore" : site === "hf" ? "https://huggingface.co/models" : site === "red" ? "https://civitai.red/models" : "https://civitai.com/models";
+        const url=repositorySites.find(item=>item.id===site)?.url;if(!url){urlMessage("Choose a repository site.");return;}
 		window.open(url, "_blank", "noopener,noreferrer");
 		urlMessage("Browse in the repository window, then paste the model download link here. Authenticated session handoff requires the Android app.");
 	}
-	function browseRepository(site) {
-        if(window.ComfierApp?.hasModelRepositorySession?.()){window.ComfierApp.resumeModelRepository();return;}
-		if (site === "hf" || site === "github") return openRepository(site);
-		const preferred = repositoryPreference();
-		if (preferred !== "ask") return openRepository(preferred);
-		if (repositoryChoice) {
-			repositoryChoice.showModal();
-			return;
-		}
-		const dialog = document.createElement("dialog");
-		repositoryChoice = dialog;
-		dialog.className = "comfier-download-url-body comfier-repository-choice";
-		dialog.style.cssText = "border:1px solid #777;border-radius:10px;background:var(--comfy-menu-bg,#171717);color:var(--comfier-ui-font,#fff);max-width:calc(100vw - 16px)";
-		const heading = document.createElement("h2");
-		heading.textContent = "Choose Civitai";
-		dialog.append(heading);
-		const row = document.createElement("div");
-		row.className = "comfier-download-url-options";
-		const remember = document.createElement("input");
-		remember.type = "checkbox";
-		remember.style.cssText = "width:auto;min-height:0";
-		for (const [value, label] of [["red", "Civitai Red"], ["blue", "Civitai Blue"]]) {
-			const button = document.createElement("button");
-			button.type = "button";
-			button.textContent = label;
-			button.addEventListener("click", () => {
-				if (remember.checked) try {
-					localStorage.setItem(repositoryPreferenceKey, value);
-					window.dispatchEvent(new Event("comfier-repository-preference"));
-				} catch (_) {
-					urlMessage("Could not remember the Civitai choice.");
-				}
-				dialog.close();
-				openRepository(value);
-			});
-			row.append(button);
-		}
-		dialog.append(row);
-		const label = document.createElement("label");
-		label.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:12px";
-		label.append(document.createTextNode("Remember my choice"), remember);
-		dialog.append(label);
-		const cancel = document.createElement("button");
-		cancel.type = "button";
-		cancel.textContent = "Cancel";
-		cancel.style.cssText = "display:block;margin:12px auto 0";
-		cancel.onclick = () => dialog.close();
-		dialog.append(cancel);
-		document.body.append(dialog);
-		dialog.showModal();
-	}
+    function browseRepository(site) {return openRepository(site);}
 	async function fromBrowser(data) {
 		if (stopped || !data || typeof data.url !== "string") return;
 		let session = {};
@@ -23671,7 +23710,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		if (urlTarget.value === "workflows") await loadWorkflowFolders();
 		urlName.value = data.name || "";
 		filenameEdited = false;
-		if (!browserSessionSupported) {
+		if (!browserSessionSupported && session.cookie) {
 			browserContext = null;
 			urlMessage("Authenticated browser downloads are unavailable in this frontend.");
 			return;
@@ -24154,8 +24193,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		urlTarget?.remove(); urlFolders?.remove();
 		urlTarget = null; urlFolders = null;
 		browserContext = null;
-		repositoryChoice?.remove();
-		repositoryChoice = null;
+		desktopFavorites?.remove();desktopFavorites=null;repositoryDropdown?.remove();
+		repositoryDropdown = null;
 		workflowChoice?.cleanup?.();
 		workflowChoice = null;
 		if (stopped) return;
@@ -24197,6 +24236,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	jobs.listen(window, "comfierui-download-accepted", wake);
 	syncManager();
 	window.__comfierDownloads = {
+        publishFavorites,
         deviceReply, downloadModelOnDevice,
 		browseRepository,
         browserRetainedChanged,

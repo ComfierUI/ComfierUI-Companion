@@ -1184,3 +1184,11 @@ img[data-v-ca0e6d87] {
 .comfier-settings-main-header{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
 .comfier-settings-main-header>.comfier-app-settings-heading{grid-column:2;text-align:center}
 .comfier-settings-main-header>.comfier-help-control{grid-column:3;justify-self:end}
+
+.comfier-repository-dropdown{display:flex;flex-direction:column;min-width:0;align-self:flex-start;position:relative}
+.comfier-repository-dropdown>.comfier-repository-trigger{width:100%;min-height:44px;white-space:nowrap}
+.comfier-repository-dropdown>ul{display:flex;flex-direction:column;list-style:none;margin:4px 0 0;padding:0;max-height:50vh;overflow:auto;background:#fff;color:#111;border:1px solid #aaa;border-radius:6px;text-align:left;min-width:0}
+.comfier-repository-dropdown>ul[hidden]{display:none!important}
+.comfier-repository-dropdown [role=option]{display:block;min-height:44px;padding:10px 12px;box-sizing:border-box;cursor:pointer;white-space:normal;overflow-wrap:anywhere;touch-action:manipulation}
+.comfier-repository-dropdown [role=option]:is(:hover,:focus){background:#e5e5e5;color:#111;outline:2px solid #777;outline-offset:-2px}
+

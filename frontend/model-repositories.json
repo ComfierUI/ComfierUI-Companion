@@ -1,0 +1,9 @@
+[
+ {"id":"civitai","label":"Civitai","url":"https://civitai.com/","hosts":["civitai.com"]},
+ {"id":"hf","label":"Hugging Face","url":"https://huggingface.co/models","hosts":["huggingface.co","hf.co"]},
+ {"id":"modelscope","label":"ModelScope","url":"https://modelscope.ai/models","hosts":["modelscope.ai","modelscope.cn"]},
+ {"id":"kaggle","label":"Kaggle Models","url":"https://www.kaggle.com/models","hosts":["kaggle.com"]},
+ {"id":"openmodeldb","label":"OpenModelDB","url":"https://openmodeldb.info/","hosts":["openmodeldb.info"]},
+ {"id":"github","label":"GitHub","url":"https://github.com/explore","hosts":["github.com","githubusercontent.com"]},
+ {"id":"ollama","label":"Ollama","url":"https://ollama.com/library","hosts":["ollama.com"]}
+]
