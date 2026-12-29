@@ -1,0 +1,18 @@
+[project]
+name = "comfierui-companion"
+version = "1.0.29"
+description = "Required self-hosted ComfyUI extension for ComfierUI remote clients."
+readme = "README.md"
+license = { file = "LICENSE.md" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ComfierUI/ComfierUI-Companion"
+Documentation = "https://github.com/ComfierUI/ComfierUI-Companion#readme"
+Issues = "https://github.com/ComfierUI/ComfierUI-Companion/issues"
+
+[tool.comfy]
+PublisherId = "comfierui"
+DisplayName = "ComfierUI Companion"
+Icon = "https://raw.githubusercontent.com/ComfierUI/ComfierUI-Companion/main/assets/comfierui-logo.png"
