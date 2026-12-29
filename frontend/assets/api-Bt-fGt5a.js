@@ -2214,9 +2214,16 @@ var PromptExecutionError = class extends Error {
 // Android saved workflows use the current frontend’s scoped store.
 const sharedWorkflowPath = (path) => typeof path === "string" && path.startsWith("workflows/");
 const sharedWorkflowBridge = () => window.ComfierApp?.sharedWorkflowRequest;
+function notifyHostWorkflow(client,file,response){
+    if(!sharedWorkflowBridge() && sharedWorkflowPath(file) && !file.includes("/.") && response.ok)
+        client.fetchApi("/comfierui/host-workflows",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({notify:true})}).catch(()=>{});
+    return response;
+}
 function sharedWorkflowCall(request) {
     const result = JSON.parse(window.ComfierApp.sharedWorkflowRequest(JSON.stringify(request)));
     if (typeof result.status !== "number") throw Error("Invalid shared workflow response");
+    if(result.status>=200&&result.status<300&&["move","write","delete"].includes(request.action)&&!request.path.includes("/."))
+        window.dispatchEvent(new Event("comfier-workflow-edited"));
     return result;
 }
 function sharedWorkflowResponse(result) {
@@ -2226,6 +2233,13 @@ function sharedWorkflowResponse(result) {
 }
 let workflowMigration, workflowScanned = false;
 async function migrateBackendWorkflows(api, refresh = false) {
+    if(window.ComfierApp?.getWorkspaceMode?.()==="hosted"){
+        const link=sharedWorkflowCall({action:"hostSyncStatus"});
+        if(link.status===200 && link.body){
+            if(refresh)await window.__comfierDownloads?.refreshWorkflowLink?.();
+            return;
+        }
+    }
     if (workflowMigration) return workflowMigration;
     if (!refresh && workflowScanned) return;
     const mode = window.ComfierApp.getWorkspaceMode?.() || "hosted";
@@ -3142,7 +3156,7 @@ var ComfyApi = class extends EventTarget {
 			...options
 		});
 		if (resp.status !== 200 && options.throwOnError !== false) throw new Error(`Error storing user data file '${file}': ${resp.status} ${(await resp).statusText}`);
-		return resp;
+		return notifyHostWorkflow(this,file,resp);
 	}
 	/**
 	* Deletes a user data file for the current user
@@ -3150,7 +3164,7 @@ var ComfyApi = class extends EventTarget {
 	*/
 	async deleteUserData(file) {
 		if (sharedWorkflowBridge() && sharedWorkflowPath(file)) { await migrateBackendWorkflows(this); return sharedWorkflowResponse(sharedWorkflowCall({ action: "delete", path: file })); }
-		return await this.fetchApi(`/userdata/${encodeURIComponent(file)}`, { method: "DELETE" });
+		return notifyHostWorkflow(this,file,await this.fetchApi(`/userdata/${encodeURIComponent(file)}`, { method: "DELETE" }));
 	}
 	/**
 	* Move a user data file for the current user
@@ -3159,7 +3173,7 @@ var ComfyApi = class extends EventTarget {
 	*/
 	async moveUserData(source, dest, options = { overwrite: false }) {
 		if (sharedWorkflowBridge() && sharedWorkflowPath(source) && sharedWorkflowPath(dest)) { await migrateBackendWorkflows(this); return sharedWorkflowResponse(sharedWorkflowCall({ action: "move", path: source, target: dest, overwrite: options.overwrite === true })); }
-		return await this.fetchApi(`/userdata/${encodeURIComponent(source)}/move/${encodeURIComponent(dest)}?overwrite=${options.overwrite}`, { method: "POST" });
+		return notifyHostWorkflow(this,source,await this.fetchApi(`/userdata/${encodeURIComponent(source)}/move/${encodeURIComponent(dest)}?overwrite=${options.overwrite}`, { method: "POST" }));
 	}
 	async listUserDataFullInfo(dir) {
 		const trimmedDir = trimEnd(dir, "/");

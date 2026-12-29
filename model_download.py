@@ -1,6 +1,7 @@
 """Restricted, host-side model downloads for ComfyUI's Missing Models panel."""
 
 import asyncio
+import hashlib
 import ipaddress
 import logging
 import os
@@ -45,7 +46,7 @@ LOG = logging.getLogger("ComfierUI-Companion")
 ROUTE = "/comfierui/model-download"
 TASKS_ROUTE = "/comfierui/model-downloads"
 INFO_ROUTE = "/comfierui/capabilities"
-COMPANION_VERSION = "1.0.30"
+COMPANION_VERSION = "1.0.32"
 MAX_REDIRECTS = 8
 MAX_FILE_BYTES = 128 * 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
@@ -900,7 +901,10 @@ def _workflow_folder(request, subdirectory=""):
 
 def _collect_host_graphs(root):
     graphs, skipped = [], 0
-    for current, dirs, files in os.walk(root, followlinks=False):
+    errors=[]
+    blocked=[]
+    for current, dirs, files in os.walk(root, followlinks=False,onerror=errors.append):
+        if any((Path(current)/d).is_symlink() for d in dirs if not d.startswith(".")):errors.append("link")
         dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not (Path(current)/d).is_symlink())
         for name in sorted(files):
             if name.startswith('.') or not name.lower().endswith('.json'):
@@ -908,20 +912,117 @@ def _collect_host_graphs(root):
             p = Path(current)/name
             try:
                 if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(root):
-                    continue
-                content = p.read_text(encoding="utf-8-sig")
+                    blocked.append(p.relative_to(root).as_posix());continue
+                content = _graph_text(p)
                 if not _workflow_graph(json.loads(content)):
-                    skipped += 1
+                    blocked.append(p.relative_to(root).as_posix());skipped += 1
                     continue
-                graphs.append(dict(path=p.relative_to(root).as_posix(), content=content))
+                graphs.append(dict(path=p.relative_to(root).as_posix(), content=content,hash=_graph_digest(content)))
             except (OSError, ValueError):
-                skipped += 1
-    return dict(files=graphs, skipped=skipped)
+                blocked.append(p.relative_to(root).as_posix());skipped += 1
+    return dict(files=graphs, skipped=skipped,blocked=blocked,complete=root.is_dir() and not errors)
+
+
+def _sync_profile(root):
+    identity=root.parent/"comfier-workflow-sync.id"
+    if not identity.exists():
+        _write_favorites(identity,uuid.uuid4().hex)
+    return json.loads(identity.read_text(encoding="utf-8"))
+
+
+def _graph_digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _graph_path(root,name):
+    if not isinstance(name,str) or not name.lower().endswith(".json"):
+        raise web.HTTPBadRequest(text="Expected a workflow JSON path")
+    target=root
+    for part in name.split("/"):
+        if not part or part.startswith(".") or part.endswith((" ",".")):
+            raise web.HTTPBadRequest(text="Invalid workflow path")
+        _workflow_name(part if part==name.split("/")[-1] else part+".json")
+        target=target/part
+        if target.is_symlink() or not target.resolve().is_relative_to(root):
+            raise web.HTTPBadRequest(text="Invalid workflow location")
+    return target
+
+
+def _graph_text(path):
+    with path.open("r",encoding="utf-8-sig",newline="") as f:
+        return f.read()
+
+
+def _graph_mutation(root,data):
+    target=_graph_path(root,data.get("path"))
+    expected=data.get("expected")
+    delete=data.get("delete") is True
+    if delete and not expected:raise web.HTTPConflict(text="No linked workflow")
+    if not delete:
+        text=data.get("content")
+        try:
+            if not isinstance(text,str) or not _workflow_graph(json.loads(text)):raise ValueError()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Invalid workflow graph")
+    if target.exists():
+        if not expected or not target.is_file():raise web.HTTPConflict(text="Workflow exists")
+        old=_graph_text(target)
+        if _graph_digest(old)!=expected or not _workflow_graph(json.loads(old)):
+            raise web.HTTPConflict(text="Workflow changed on host")
+    elif expected:
+        raise web.HTTPConflict(text="Workflow no longer exists")
+    if delete:
+        trash=root.parent/".comfier-workflow-trash"/uuid.uuid4().hex
+        if trash.parent.is_symlink():raise web.HTTPConflict(text="Invalid recovery folder")
+        dest=trash/target.relative_to(root)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        os.replace(target,dest)
+        return {}
+    target.parent.mkdir(parents=True,exist_ok=True)
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as out:
+            tmp=Path(out.name)
+            out.write(text.encode("utf-8"))
+            out.flush()
+            os.fsync(out.fileno())
+        if expected:
+            if target.is_symlink() or _graph_digest(_graph_text(target))!=expected:
+                raise web.HTTPConflict(text="Workflow changed on host")
+            os.replace(tmp,target)
+        else:
+            try:os.link(tmp,target)
+            except FileExistsError:raise web.HTTPConflict(text="Workflow exists")
+        return {"hash":_graph_digest(text)}
+    finally:
+        if tmp:tmp.unlink(missing_ok=True)
+
+
+_graph_lock=asyncio.Lock()
+
+
+async def _update_graph(request):
+    if request.content_type!="application/json":raise web.HTTPUnsupportedMediaType()
+    data=await request.json()
+    if not isinstance(data,dict):raise web.HTTPBadRequest()
+    root=_workflow_root(request)
+    if data.get("notify") is True:
+        result={}
+    else:
+        async with _graph_lock:
+            if data.get("profile")!=_sync_profile(root):raise web.HTTPConflict(text="Workflow profile changed")
+            result=await asyncio.to_thread(_graph_mutation,root,data)
+    PromptServer.instance.send_sync("comfier-workflows-changed",{})
+    return web.json_response(result)
 
 
 async def _pull_graphs(request):
-    result = await asyncio.to_thread(_collect_host_graphs, _workflow_root(request))
-    return web.json_response(result, headers={"Cache-Control":"private, no-store"})
+    root=_workflow_root(request)
+    async with _graph_lock:
+        profile=_sync_profile(root)
+        result=await asyncio.to_thread(_collect_host_graphs,root)
+    return web.json_response(dict(result,profile=profile),headers={"Cache-Control":"private, no-store"})
+
 
 def _favorite_entries(entries):
     if not isinstance(entries,list):
@@ -941,23 +1042,62 @@ def _favorite_entries(entries):
     return list(result.values())
 
 
+def _merge_favorites(remote, base, local):
+    # A URL identifies a bookmark. Only apply changes relative to this client's
+    # last acknowledgement, so stale snapshots cannot revive deleted entries.
+    previous = {x["url"]:x for x in base}
+    current = {x["url"]:x for x in local}
+    merged = {x["url"]:x for x in remote if x["url"] not in previous or x["url"] in current}
+    for url,item in current.items():
+        if url not in previous:
+            merged.setdefault(url,item)
+        elif url in merged and item["title"] != previous[url]["title"]:
+            merged[url]=item
+    before=[u for u in previous if u in current and u in merged]
+    after=[u for u in current if u in previous and u in merged]
+    added=[u for u in current if u not in previous and u in merged]
+    if before != after or (before and [u for u in current if u in merged]!=after+added):
+        # Preserve positions of concurrent remote additions.
+        ordered=iter(u for u in current if u in merged)
+        return [merged[next(ordered)] if u in current else item for u,item in merged.items()]
+    return list(merged.values())
+
+
+def _write_favorites(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",delete=False,dir=path.parent) as tmp:
+        json.dump(data,tmp)
+    os.replace(tmp.name,path)
+
+
 async def _repository_favorites(request):
     location=PromptServer.instance.user_manager.get_request_user_filepath(request,"comfier-repository-favorites.json")
     if not location: raise web.HTTPBadRequest(text="Unknown user")
     path=Path(location)
-    incoming=[]
+    payload=None
     if request.method=="POST":
         if request.content_type!="application/json": raise web.HTTPUnsupportedMediaType()
-        incoming=_favorite_entries(await request.json())
-    # Read and append without yielding so concurrent clients cannot overwrite each other.
-    entries=json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-    if incoming:
-        entries=_favorite_entries(entries+incoming)
-        path.parent.mkdir(parents=True,exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",delete=False,dir=path.parent) as tmp:
-            json.dump(entries,tmp)
-        os.replace(tmp.name,path)
-    return web.json_response(_favorite_entries(entries),headers={"Cache-Control":"private, no-store"})
+        payload=await request.json()
+        if not isinstance(payload,(list,dict)):raise web.HTTPBadRequest()
+    # No await between reading the latest state and atomically replacing it.
+    identity=path.with_suffix(".id")
+    if not identity.exists() or not path.exists():
+        if not path.exists(): _write_favorites(path,[])
+        _write_favorites(identity,uuid.uuid4().hex)
+    key=json.loads(identity.read_text(encoding="utf-8"))
+    remote=_favorite_entries(json.loads(path.read_text(encoding="utf-8")))
+    if isinstance(payload,dict):
+        if payload.get("profile")!=key:raise web.HTTPConflict(text="Companion profile changed")
+        entries=_merge_favorites(remote,_favorite_entries(payload.get("base")),_favorite_entries(payload.get("items")))
+    elif isinstance(payload,list):
+        entries=_merge_favorites(remote,[],_favorite_entries(payload))
+    else:
+        entries=remote
+    if entries!=remote:
+        _write_favorites(path,entries)
+        # Notify connected frontends without broadcasting URLs or user IDs.
+        PromptServer.instance.send_sync("comfier-favorites-changed",{})
+    return web.json_response(entries,headers={"Cache-Control":"private, no-store","X-Comfier-Profile":key})
 
 
 async def _list_workflow_folders(request):
@@ -1117,6 +1257,7 @@ def register_routes() -> None:
     PromptServer.instance.routes.get("/comfierui/repository-favorites")(_repository_favorites)
     PromptServer.instance.routes.post("/comfierui/repository-favorites")(_repository_favorites)
     PromptServer.instance.routes.get("/comfierui/host-workflows")(_pull_graphs)
+    PromptServer.instance.routes.post("/comfierui/host-workflows")(_update_graph)
     PromptServer.instance.routes.get("/comfierui/workflow-folders")(_list_workflow_folders)
     PromptServer.instance.routes.post("/comfierui/workflow-download-info")(_workflow_info)
     PromptServer.instance.routes.post("/comfierui/workflow-download")(_start_workflow)

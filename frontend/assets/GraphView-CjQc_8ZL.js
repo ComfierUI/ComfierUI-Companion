@@ -23073,21 +23073,233 @@ function createDownloads(host, managerStore) {
 	let browserContext = null;
 	let repositoryDropdown = null;
     let repositorySites = [];
-    let desktopFavorites;
-    async function favoriteRequest(items){
-        const options={credentials:"same-origin",cache:"no-store"};
-        if(items)Object.assign(options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(items)});
-        const response=await fetchOwned("/comfierui/repository-favorites",options);
-        if(!response.ok)throw Error("Unable to reach Companion favorites.");
-        return await response.json();
+    const hostedWorkflows=window.ComfierApp?.getWorkspaceMode?.()==="hosted" && !!window.ComfierApp?.sharedWorkflowRequest;
+    let linkButton,linkStatus,linkBusy=false,linkAgain=false;
+    function deviceFlow(action,data={}){
+        if(stopped || window.ComfierApp?.getWorkspaceMode?.()!=="hosted")throw Error("Companion disconnected");
+        const result=JSON.parse(window.ComfierApp.sharedWorkflowRequest(JSON.stringify({action,...data})));
+        if(result.status!==200)throw Error(result.body||"Workflow storage unavailable");
+        return result.body;
     }
-    async function publishFavorites(items){
+    function flowMessage(text){
+        if(linkStatus)linkStatus.textContent=text;
+    }
+    async function hostFlow(payload){
+        const opts={credentials:"same-origin",cache:"no-store"};
+        if(payload)Object.assign(opts,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+        const response=await fetchOwned("/comfierui/host-workflows",opts);
+        if(!response.ok)throw Error("Workflow sync failed (HTTP "+response.status+"). Check connection and Companion version.");
+        return response.json();
+    }
+    async function syncGraphs(enable=false,listing=false){
+        if(!hostedWorkflows||stopped)return;
+        if(linkBusy){linkAgain=true;return;}
+        linkBusy=true;
         try{
-            const merged=await favoriteRequest(items);
+            const linked=deviceFlow("hostSyncStatus");
+            if(!linked && enable!==true)return;
+            const host=await hostFlow();
+            const profile=host.profile;
+            if(!profile||!Array.isArray(host.files))throw Error("Update Companion to 1.0.32 or later.");
+            if(enable===true)deviceFlow("hostSyncToggle",{profile,enabled:true});
+            else if(profile!==linked)throw Error("Different Companion profile. Workflow sync paused.");
+            if(linkButton)linkButton.textContent="Stop workflow sync";
+            const {local,base,removed}=deviceFlow("hostSyncSnapshot",{profile});
+            const localMap=new Map(local.map(x=>[x.path,x.hash]));
+            const remote=new Map(host.files.map(x=>["workflows/"+x.path,x]));
+            const changes=[],deletes=[],deleted=new Set(removed);
+            let failed=0,conflicts=0;
+            function check(){
+                if(deviceFlow("hostSyncStatus")!==profile)throw Error("Workflow sync stopped");
+            }
+            function take(path,file,expected){
+                changes.push({path,expected,hash:file.hash,content:file.content});
+            }
+            async function push(path,content,expected,hash){
+                check();
+                const result=await hostFlow({profile,path:path.slice(10),content,expected});
+                if(result.hash!==hash)throw Error("Workflow changed during save");
+                changes.push({path,expected:hash,hash,pushed:true});
+            }
+            for(const path of new Set([...localMap.keys(),...remote.keys(),...Object.keys(base)])){
+                const file=remote.get(path),hash=localMap.get(path),last=base[path];
+                if(path.split("/").some(x=>!x||x.startsWith("."))||!path.toLowerCase().endsWith(".json"))continue;
+                if(host.blocked?.includes(path.slice(10))){failed++;continue;}
+                try{
+                    if(!hash){
+                        if(file && last && deleted.has(path) && file.hash===last)deletes.push(path);
+                        else if(file)take(path,file,"");
+                        else if(last && host.complete)changes.push({path,expected:""});
+                        continue;
+                    }
+                    if(file?.hash===hash){
+                        if(last!==hash)changes.push({path,expected:hash,hash});
+                        continue;
+                    }
+                    if(!file&&last===hash){
+                        if(host.complete)changes.push({path,expected:hash,remove:true});
+                        continue;
+                    }
+                    if(file&&hash===last){take(path,file,hash);continue;}
+                    // Older manual imports used an extra Host directory.
+                    if(!last&&!file&&path.startsWith("workflows/Host/")){
+                        const original="workflows/"+path.slice(15);
+                        if(remote.get(original)?.hash===hash && (!localMap.has(original)||localMap.get(original)===hash)){
+                            changes.push({path,expected:hash,remove:true});continue;
+                        }
+                    }
+                    const content=deviceFlow("read",{path});
+                    if((file && last!==file.hash)||(!file && last && host.complete)){
+                        const stem=path.slice(0,-5)+" (device "+hash.slice(0,10)+")";
+                        let copy=stem+".json",n=1;
+                        while((remote.has(copy)&&remote.get(copy).hash!==hash)||(localMap.has(copy)&&localMap.get(copy)!==hash))
+                            copy=stem+" "+(++n)+".json";
+                        if(!remote.has(copy)){
+                            check();
+                            const saved=await hostFlow({profile,path:copy.slice(10),content,expected:null});
+                            if(saved.hash!==hash)throw Error("Could not preserve conflicting edit");
+                        }
+                        changes.push({path:copy,expected:localMap.get(copy)||"",content,hash});
+                        if(file)take(path,file,hash);
+                        else changes.push({path,expected:hash,remove:true});
+                        conflicts++;
+                    }else await push(path,content,last||null,hash);
+                }catch(error){failed++;console.warn("Workflow save deferred",error.message);}
+            }
+            // A rename must save the destination before removing its source.
+            if(!failed)for(const path of deletes){
+                try{
+                    check();
+                    await hostFlow({profile,path:path.slice(10),delete:true,expected:base[path]});
+                    changes.push({path,expected:""});
+                }catch(error){failed++;}
+            }
+            check();
+            if(changes.length){
+                if(deviceFlow("hostSyncCommit",{profile,changes}))linkAgain=true;
+                if(!listing&&changes.some(c=>c.remove||c.content)){
+                    await useWorkflowStore().syncWorkflows();
+                }
+            }
+            flowMessage((failed?failed+" changes pending. Reconnect or refresh to retry.":"Workflows linked.")+
+                (conflicts?" "+conflicts+" conflicting edits saved separately.":"")+
+                (!host.complete?" Incomplete host scan. Missing files kept.":""));
+        }catch(error){flowMessage(error.message);}
+        finally{
+            linkBusy=false;
+            if(linkAgain&&!stopped){linkAgain=false;syncGraphs();}
+        }
+    }
+    function workflowControls(form){
+        if(!hostedWorkflows)return;
+        const button=document.createElement("button"),status=document.createElement("p");
+        linkButton=button;linkStatus=status;
+        button.type="button";button.className="comfier-download-url-submit";
+        status.setAttribute("role","status");
+        form.append(button,status);
+        let confirming=false;
+        function label(){
+            button.textContent=deviceFlow("hostSyncStatus")?"Stop workflow sync":"Sync workflows with host";
+        }
+        label();
+        button.onclick=async()=>{
+            if(linkBusy){flowMessage("Sync in progress. Try again when it finishes.");return;}
+            const profile=deviceFlow("hostSyncStatus");
+            if(profile){
+                deviceFlow("hostSyncToggle",{enabled:false,profile});
+                label();flowMessage("Sync off. Both copies kept.");return;
+            }
+            if(!confirming){
+                confirming=true;button.textContent="Enable two-way sync and deletions";
+                flowMessage("Merge this Companion workspace with the host. Future saves, renames and deletions apply on both sides.");
+                return;
+            }
+            confirming=false;button.disabled=true;
+            try{await syncGraphs(true);}finally{button.disabled=false;if(!stopped)label();}
+        };
+    }
+    let desktopFavorites, syncButton, favoriteEditor, profile="", desktopItems=[], busySync=false, pendingSync=false, pendingToggle=false, latestRemote=[];
+    const nativeSync=window.ComfierApp?.getWorkspaceMode?.()==="hosted" && window.ComfierApp?.requestFavoriteSync;
+    const desktopSync=!window.ComfierApp && !deviceModels();
+    async function favoriteRequest(payload){
+        const options={credentials:"same-origin",cache:"no-store"};
+        if(payload)Object.assign(options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+        const response=await fetchOwned("/comfierui/repository-favorites",options);
+        if(!response.ok)throw Error("Favorites unavailable. Reconnect to Companion 1.0.31 or later.");
+        const key=response.headers.get("X-Comfier-Profile");
+        if(!key || (payload && payload.profile!==key))throw Error("Check the Companion version and profile.");
+        return {key,items:await response.json()};
+    }
+    function showFavoriteError(error){
+        if(!stopped && urlBody)urlMessage(error.message);
+    }
+    function finishFavoriteRequest(){
+        busySync=false;
+        if(pendingSync){const toggle=pendingToggle;pendingToggle=pendingSync=false;refreshFavorites(toggle);}
+    }
+    function renderFavorites(items){
+        desktopItems=items;
+        desktopFavorites?.update(items.map(x=>({label:x.title,id:x.url})));
+        if(!favoriteEditor)return;
+        favoriteEditor.replaceChildren();
+        if(!items.length)favoriteEditor.textContent="No favorites yet.";
+        for(const [i,item] of items.entries()){
+            const row=document.createElement("div");
+            row.style.cssText="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:6px 0";
+            function action(label,run,disabled=false){
+                const b=document.createElement("button");b.type="button";b.textContent=label;
+                b.disabled=disabled;b.onclick=run;row.append(b);return b;
+            }
+            const name=action(item.title,()=>window.open(item.url,"_blank","noopener,noreferrer"));
+            name.title=item.url;name.style.cssText="flex:1 1 140px;overflow-wrap:anywhere;white-space:normal";
+            function move(to){
+                const next=items.slice();next.splice(to,0,next.splice(i,1)[0]);saveDesktop(next);
+            }
+            action("↑",()=>move(i-1),i===0).ariaLabel="Move up";
+            action("↓",()=>move(i+1),i===items.length-1).ariaLabel="Move down";
+            action("Rename",()=>{
+                const title=window.prompt("Favorite title",item.title)?.trim();
+                if(title)saveDesktop(items.map(x=>x===item?{...item,title}:x));
+            });
+            action("Delete",()=>{
+                if(window.confirm("Delete "+item.title+" from synced favorites?"))saveDesktop(items.filter(x=>x!==item));
+            });
+            favoriteEditor.append(row);
+        }
+    }
+    async function saveDesktop(items){
+        if(busySync||!profile){urlMessage("Favorites are syncing. Try again after refresh.");return;}
+        busySync=true;
+        try{
+            const result=await favoriteRequest({profile,base:desktopItems,items});
+            if(!stopped)renderFavorites(result.items);
+        }catch(e){showFavoriteError(e);}finally{finishFavoriteRequest();}
+    }
+    async function refreshFavorites(toggle=false){
+        if(stopped||(!nativeSync&&!desktopFavorites)||document.hidden)return;
+        if(busySync){pendingSync=true;if(toggle===true)pendingToggle=true;return;}
+        busySync=true;
+        try{
+            const result=await favoriteRequest();
             if(stopped)return;
-            desktopFavorites?.update(merged.map(item=>({label:item.title,id:item.url})));
-            urlMessage(merged.length+" Companion favorites · merged");
-        }catch(e){urlMessage(e.message);}
+            profile=result.key;latestRemote=result.items;
+            if(nativeSync)window.ComfierApp.requestFavoriteSync(profile,toggle===true);
+            else renderFavorites(result.items);
+        }catch(e){showFavoriteError(e);}finally{finishFavoriteRequest();}
+    }
+    async function receiveFavorites(snapshot){
+        if(stopped||!nativeSync||snapshot.profile!==profile)return;
+        if(syncButton)syncButton.textContent=snapshot.linked?"Stop automatic favorites sync":"Sync favorites with desktop";
+        if(!snapshot.linked)return;
+        if(busySync){pendingSync=true;return;}
+        busySync=true;
+        try{
+            const unchanged=JSON.stringify(snapshot.items)===JSON.stringify(snapshot.base);
+            const items=unchanged ? latestRemote : (await favoriteRequest({
+                profile,base:snapshot.base,items:snapshot.items
+            })).items;
+            if(!stopped)window.ComfierApp.finishFavoriteSync(profile,snapshot.token,JSON.stringify(items));
+        }catch(e){showFavoriteError(e);}finally{finishFavoriteRequest();}
     }
 	let workflowChoice = null;
 	let browserSessionSupported = false;
@@ -23276,16 +23488,18 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
             favorites.type="button"; favorites.textContent="Favorites";
             favorites.onclick=()=>window.ComfierApp.openRepositoryFavorites();
             repos.append(favorites);
-            if(window.ComfierApp.getWorkspaceMode?.()==="hosted" && window.ComfierApp.syncRepositoryFavorites){
-                const sync=document.createElement("button");
-                sync.type="button";sync.textContent="Sync favorites with desktop";
-                sync.onclick=async()=>{try{
-                    const remote=await favoriteRequest();
-                    if(!stopped)window.ComfierApp.syncRepositoryFavorites(JSON.stringify(remote));
-                }catch(e){urlMessage(e.message);}};
-                urlBody.append(sync);
+            if(nativeSync){
+                syncButton=document.createElement("button");syncButton.type="button";
+                syncButton.textContent="Sync favorites with desktop";
+                syncButton.onclick=()=>refreshFavorites(true);
+                urlBody.append(syncButton);
             }
-        }else if(!window.ComfierApp && !deviceModels()){
+        }else if(desktopSync){
+            const manage=document.createElement("details"),summary=document.createElement("summary");
+            summary.textContent="Manage favorites";summary.style.cursor="pointer";
+            favoriteEditor=document.createElement("div");manage.append(summary,favoriteEditor);
+            manage.ontoggle=()=>{if(manage.open)refreshFavorites();};
+            urlBody.append(manage);
             desktopFavorites=createRepositoryDropdown({label:"Favorites",options:[],onBack:registerBackDismiss,
                 onSelect:url=>window.open(url,"_blank","noopener,noreferrer")});
             desktopFavorites.element.style.flex="1";repos.append(desktopFavorites.element);
@@ -23295,7 +23509,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
                     const url=new URL(urlInput.value.trim());
                     if(url.protocol!=="https:"||url.username||url.password||!repositorySites.some(site=>site.hosts.some(h=>url.hostname===h||url.hostname.endsWith("."+h))))throw Error();
                     const title=window.prompt("Favorite title",url.hostname+url.pathname);
-                    if(title?.trim())publishFavorites([{url:url.href,title:title.trim()}]);
+                    if(title?.trim())saveDesktop([...desktopItems.filter(x=>x.url!==url.href),{url:url.href,title:title.trim()}]);
                 }catch{urlMessage("Paste an allowed HTTPS repository link first.");}
             };
             urlBody.append(add);
@@ -23393,45 +23607,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		urlDownloadButton.className = "comfier-download-url-submit";
 		urlDownloadButton.textContent = "Download";
 		form.append(urlDownloadButton);
-        if(window.ComfierApp?.getWorkspaceMode?.()==="hosted"){
-          const pull=document.createElement("button");
-          pull.type="button";
-          pull.className="comfier-download-url-submit";
-          pull.textContent="Import host workflows to device";
-          form.append(pull);
-          pull.onclick=async()=>{
-            pull.disabled=true;
-            let added=0, skipped=0;
-            try{
-              urlMessage("Reading host workflows…");
-              const response=await fetchOwned("/comfierui/host-workflows",{credentials:"same-origin",cache:"no-store"});
-              if(!response.ok)throw Error("Check connection and update Companion.");
-              const payload=await response.json();
-              if(stopped||window.ComfierApp.getWorkspaceMode()!=="hosted")return;
-              skipped=payload.skipped||0;
-              const call=q=>JSON.parse(window.ComfierApp.sharedWorkflowRequest(JSON.stringify(q)));
-              for(const file of payload.files){
-                if(!file.path||file.path.split("/").some(p=>!p||p.startsWith(".")||p.includes("\\"))){skipped++;continue}
-                const base="workflows/Host/"+file.path.slice(0,-5);
-                let n=0;
-                while(true){
-                  const path=base+(n?" ("+n+")":"")+".json";
-                  const old=call({action:"read",path});
-                  if(old.status===200){if(old.body===file.content){skipped++;break}n++;continue}
-                  if(old.status!==404)throw Error("Cannot read device workflows");
-                  const write=call({action:"write",path,content:file.content,overwrite:false});
-                  if(write.status!==200)throw Error("Could not save "+file.path);
-                  added++;break;
-                }
-              }
-              try{await useWorkflowStore().syncWorkflows()}catch{}
-              urlMessage(added+" imported to workflows/Host · "+skipped+" duplicate or invalid. Refresh Workflows to see changes.");
-            }catch(error){urlMessage(added+" imported. "+error.message)}
-            finally{pull.disabled=false}
-          };
-        }
-
-		urlStatus = document.createElement("p");
+        workflowControls(form);
+        urlStatus = document.createElement("p");
 		urlStatus.setAttribute("role", "status");
 		urlBody.append(urlStatus);
 		form.addEventListener("submit", async (event) => {
@@ -23582,8 +23759,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	async function openUrlPanel(trigger) {
 		if (stopped) return;
 		ensureUrlPanel();
-        if(desktopFavorites)favoriteRequest().then(items=>desktopFavorites?.update(items.map(x=>({label:x.title,id:x.url})))).catch(e=>{if(!stopped)urlMessage(e.message);});
-        host.openForm(trigger);
+        refreshFavorites();
+        syncGraphs();host.openForm(trigger);
 		browserSessionSupported = false;
 		urlMessage(deviceModels() ? "Loading device folders…" : "Loading host folders…");
 		try {
@@ -24186,6 +24363,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	function resume() {
 		if (stopped) return;
 		const was = nativeVisible;
+        refreshFavorites();syncGraphs();
 		nativeVisible = true;
 		if (!was || !timer && !inFlight) poll(true);
 	}
@@ -24236,7 +24414,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	jobs.listen(window, "comfierui-download-accepted", wake);
 	syncManager();
 	window.__comfierDownloads = {
-        publishFavorites,
+        refreshFavorites,receiveFavorites,
+        refreshWorkflowLink:()=>linkBusy?Promise.resolve():syncGraphs(false,true),
         deviceReply, downloadModelOnDevice,
 		browseRepository,
         browserRetainedChanged,
@@ -24267,6 +24446,27 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	};
 	window.__comfierPollDownloads = wake;
 	window.__comfierDownloadsMonitor = true;
+    if(hostedWorkflows){
+        jobs.listen(window,"comfier-workflow-edited",syncGraphs);
+        jobs.listen(window,"comfierui-session-reconnected",syncGraphs);
+        jobs.listen(window,"focus",syncGraphs);
+        jobs.listen(api,"reconnected",syncGraphs);
+        jobs.listen(api,"comfier-workflows-changed",syncGraphs);
+        syncGraphs();
+    }else if(desktopSync){
+        jobs.listen(api,"comfier-workflows-changed",()=>useWorkflowStore().syncWorkflows().catch(console.warn));
+    }
+    const favoriteApi=api;
+    if(nativeSync||desktopSync){
+        if(favoriteApi?.addEventListener){
+            jobs.listen(favoriteApi,"comfier-favorites-changed",refreshFavorites);
+            jobs.listen(favoriteApi,"reconnected",refreshFavorites);
+        }
+        jobs.listen(window,"comfierui-session-reconnected",refreshFavorites);
+        jobs.listen(window,"focus",refreshFavorites);
+        jobs.listen(document,"visibilitychange",refreshFavorites);
+        refreshFavorites();
+    }
 	poll(true);
 	return window.__comfierDownloads;
 }
