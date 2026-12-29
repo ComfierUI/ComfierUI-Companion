@@ -42284,7 +42284,7 @@ async function syncEntities(dir, entityByPath, createEntity, updateEntity, exclu
 		else updateEntity(existingEntity, file);
 	}
 	for (const [path, entity] of Object.entries(entityByPath)) {
-		if (exclude(entity)) continue;
+		if (exclude(entity) || (dir && !path.startsWith(dir + "/"))) continue;
 		if (!files.some((file) => file.path === path)) {
 			if (!beforeDelete(entity, path)) continue;
 			delete entityByPath[path];
@@ -77450,7 +77450,7 @@ var useWorkflowStore = defineStore("workflow", () => {
 		return executeSyncWorkflows(0, dir);
 	}
 	async function loadWorkflows() {
-		if (isSyncReady.value) return;
+		if (isSyncReady.value && persistedWorkflows.value.length) return;
 		if (isSyncLoading.value) {
 			await until(isSyncLoading).toBe(false);
 			return;
@@ -94658,15 +94658,18 @@ function createLayoutEditor(host) {
 					const vertical = groups[0].flow === "vertical";
 					input.value = (firstBox ? (key === "length" ? vertical ? firstBox.height : firstBox.width : vertical ? firstBox.width : firstBox.height) : null) || groups[0][key] || resolved(groups[0])[key] || 48;
 					bindDimensionField(input, report => {
-						const n = Number(input.value);
-						if (input.value === "" || !Number.isFinite(n) || n < Number(input.min) || n > 4096) { if (report) input.reportValidity(); return false; }
+						const n = Math.min(4096,Number(input.value));
+						if (input.value === "" || !Number.isFinite(n) || n < Number(input.min)) { if (report) input.reportValidity(); return false; }
 						change(() => groups.forEach(g => {
 							g[key] = n;
-							if (!connected(g)) {
+							if (!connected(g) && g.id !== "topbar") {
 								const box=boxes.find(b=>b.id===g.id), width=(key==="length") === (g.flow!=="vertical");
 								if(box){const scale=width?"widthScale":"heightScale", current=width?box.width:box.height;g[scale]=clamp((g[scale]||1)*Math.max(1,n-16)/Math.max(1,current-16),1/4096,16);}
 							}
-						}));
+						 }));
+                        for (const g of orderedGroups(groups)) limitManual(g,previewBox(g),[key]);
+                        input.value = groups[0][key];
+                        updateStatus();
 					});
 					row.appendChild(input);
 					dimensionPane.appendChild(row);
@@ -94839,6 +94842,9 @@ function createLayoutEditor(host) {
 		paintInspector();
 	}
 	function laneSnap(x, y, drag = null) {
+        const spot = drag?.returnSpot, b = spot?.box;
+        if (b && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
+            return { ...spot.original, restoreSpot: spot };
 		const ws = workspace();
 		if (!model.boundary(ws, x, y)) return null;
 		const distances = {
@@ -94898,7 +94904,21 @@ function createLayoutEditor(host) {
 		moved.length = Math.max(40, Math.min(available, anchor.length || available));
 		moved.thickness = anchor.thickness || 40;
 	}
-	function beginContainerMove() {
+	let lastContainerMove;
+    function limitManual(g, box, keys = ["length","thickness"]) {
+        if (!box) return;
+        for (const key of keys) {
+            const wide = (key === "length") === (g.flow !== "vertical");
+            const actual = Math.floor(wide ? box.width : box.height);
+            if (!(actual > 0 && g[key] > actual) || (key === "length" && fullLane(g))) continue;
+            if (!connected(g) && g.id !== "topbar") {
+                const scale = wide ? "widthScale" : "heightScale";
+                g[scale] = clamp((g[scale] || 1) * Math.max(1,actual-16) / Math.max(1,g[key]-16),1/4096,16);
+            }
+            g[key] = actual;
+        }
+    }
+    function beginContainerMove() {
 		if (!press) return;
 		const anchor = draft[mode()].find((g) => g.id === press.group);
 		if (!anchor) return;
@@ -94908,7 +94928,8 @@ function createLayoutEditor(host) {
 		press.anchors = orderedGroups(draft[mode()]).filter(g => selectedGroups.has(g.id)).map(g => {
 			const next = {...copy(g), offset:g.offset ?? clamp(ALIGN.indexOf(g.align)/4,0,1)};
 			const box = boxes.find(b => b.id === g.id);
-			if (selectedGroups.size > 1 && box && Number.isFinite(box.left) && Number.isFinite(box.top)) {
+			limitManual(next, box);
+            if (selectedGroups.size > 1 && box && Number.isFinite(box.left) && Number.isFinite(box.top)) {
 				const ws = workspace(), vertical = ["left","right"].includes(physicalEdge(g));
 				next.offset = clamp(((vertical ? box.top-ws.top : box.left-ws.left) / Math.max(1, (vertical ? ws.bottom-ws.top-box.height : ws.right-ws.left-box.width))),0,1);
 			}
@@ -94925,6 +94946,9 @@ function createLayoutEditor(host) {
 		press.kind = "container";
 		press.laneWidths = copy(laneWidths);
 		press.baseBoxes = boxes.map(box => ({...box}));
+        if (lastContainerMove?.id === anchor.id && selectedGroups.size === 1 &&
+            lastContainerMove.signature === JSON.stringify([mode(),workspace(),draft[mode()]]))
+            press.returnSpot = lastContainerMove;
 		press.moving = true;
 		press.anchor = copy(press.anchors.find(g => g.id === anchor.id));
 		const anchorBox = press.baseBoxes.find(box => box.id === anchor.id);
@@ -94995,6 +95019,10 @@ function createLayoutEditor(host) {
 		});
 	}
 	function containerPlan(p, drop) {
+        if (drop.restoreSpot) {
+            const {original, groups} = drop.restoreSpot;
+            return {groups, candidates:groups, moving:[original]};
+        }
 		const moving = containerCandidates(p, drop), ids = new Set(moving.map(g => g.id));
 		const originals = draft[mode()] || [], overrides = new Map(moving.map(g => [g.id, g]));
 		const free = drop.freeOffset !== drop.offset
@@ -95161,17 +95189,29 @@ function createLayoutEditor(host) {
 		const plan = containerPlan(p, drop);
 		if (!plan) {cancelMove();return;}
 		const moved = plan.candidates;
+        const prior = copy(draft[mode()]);
+        for (const a of anchors) limitManual(prior.find(g=>g.id===a.id), p.baseBoxes.find(b=>b.id===a.id));
 		if(moved.some(next => { const old=draft[mode()].find(g => g.id===next.id); return old && (old.edge!==next.edge || old.offset!==next.offset || old.flow!==next.flow || (old.track||1)!==next.track); })) {
 			checkpoint();
 			const placementBase = p.placementBase || nextPlacement();
-			for(const [index,next] of moved.entries()) {
+            if (drop.restoreSpot) draft[mode()] = copy(plan.groups);
+            else for(const [index,next] of moved.entries()) {
 				const group = draft[mode()].find(g => g.id===next.id);
 				if(!group) continue;
 				Object.assign(group,{edge:next.edge,offset:next.offset,flow:next.flow,track:next.track,placedAt:placementBase+index});
 				if (group.id === "topbar" && group.flow !== anchors.find(a => a.id === group.id)?.flow) Object.assign(group,{length:next.length,thickness:next.thickness});
 				if (anchors.length > 1 && connected(next)) Object.assign(group,{length:next.length,thickness:next.thickness,autofill:next.autofill});
-				scrollOffsets.set(group.id,0);
-			}
+				if (anchors.some(a=>a.id===group.id)) {
+                    for (const key of ["length","thickness","widthScale","heightScale"])
+                        if (next[key] != null) group[key]=next[key];
+                }
+                scrollOffsets.set(group.id,0);
+            }
+            lastContainerMove = anchors.length === 1 ? {
+                id:p.group, original:prior.find(g=>g.id===p.group), groups:prior,
+                box:p.baseBoxes.find(b=>b.id===p.group),
+                signature:JSON.stringify([mode(),workspace(),draft[mode()]])
+            } : null;
 		}
 		selectedGroups = new Set(p.selectionOrder || anchors.map(g => g.id));
 		selectionKind = "container";

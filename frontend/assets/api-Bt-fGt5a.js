@@ -2224,33 +2224,39 @@ function sharedWorkflowResponse(result) {
         status: result.status, headers: { "Content-Type": "application/json; charset=utf-8" }
     });
 }
-let workflowMigration;
-async function migrateBackendWorkflows(api) {
+let workflowMigration, workflowScanned = false;
+async function migrateBackendWorkflows(api, refresh = false) {
     if (workflowMigration) return workflowMigration;
+    if (!refresh && workflowScanned) return;
+    const mode = window.ComfierApp.getWorkspaceMode?.() || "hosted";
+    const scope = mode + ":" + location.origin;
     workflowMigration = (async () => {
-        const mode = window.ComfierApp.getWorkspaceMode?.() || "hosted";
-        if (mode === "hosted") return;
-        const scope = mode + ":" + location.origin;
-        if (sharedWorkflowCall({ action: "migration", scope }).body === true) return;
         const response = await api.fetchApi("/userdata?dir=workflows&recurse=true&split=false&full_info=true");
-        if (response.status !== 200 && response.status !== 404) throw Error("Backend workflow listing failed: " + response.status);
-        const files = response.status === 404 ? [] : await response.json();
-        if (!Array.isArray(files)) throw Error("Invalid backend workflow list");
-        const paths = files.map(file => typeof file === "string" ? file : file.path).sort((a,b) => Number(a === ".index.json") - Number(b === ".index.json"));
-        for (const relative of paths) {
-            if (typeof relative !== "string") throw Error("Invalid backend workflow path");
-            const path = "workflows/" + relative;
-            const data = await api.fetchApi(`/userdata/${encodeURIComponent(path)}`);
-            if (!data.ok) throw Error("Backend workflow could not load: " + relative);
-            const result = sharedWorkflowCall({ action: "import", scope, label: mode === "local-lab" ? "Local Lab" : mode === "cloud" ? "Cloud" : "Hosted", path, content: await data.text() });
-            if (result.status !== 200) throw Error(String(result.body));
+        if (response.status === 404) return;
+        if (!response.ok) throw Error("Workflow listing failed " + response.status);
+        const files = await response.json();
+        if (!Array.isArray(files)) throw Error("Invalid workflow list");
+        const known = sharedWorkflowCall({action:"importedPaths",scope});
+        const seen = new Set(known.status === 200 ? known.body : []);
+        const paths = files.map(f => typeof f === "string" ? f : f?.path)
+            .filter(p => typeof p === "string" && /[.]json$/i.test(p))
+            .map(p => "workflows/" + p.replace(/^workflows\//,""))
+            .sort((a,b)=>Number(a.endsWith("/.index.json"))-Number(b.endsWith("/.index.json")));
+        for (const path of new Set(paths)) {
+            if (seen.has(path) || path.split("/").some(v=>!v || v==="." || v==="..")) continue;
+            try {
+                const data = await api.fetchApi("/userdata/"+encodeURIComponent(path));
+                if (!data.ok) throw Error("Workflow read failed " + data.status);
+                const content = await data.text();
+                JSON.parse(content);
+                if ((window.ComfierApp.getWorkspaceMode?.() || "hosted") !== mode) return;
+                const result = sharedWorkflowCall({action:"import",scope,path,content,
+                    label:mode==="local-lab"?"Local Lab":mode==="cloud"?"Cloud":"Hosted"});
+                if (result.status !== 200) throw Error(String(result.body));
+            } catch(error) { console.warn("Workflow import skipped",error); }
         }
-        const result = sharedWorkflowCall({ action: "finishMigration", scope });
-        if (result.status !== 200) throw Error(String(result.body));
-    })().catch(error => {
-        workflowMigration = undefined;
-        console.warn("Backend workflow migration incomplete; originals retained. Refresh to retry.", error);
-    });
+        workflowScanned = true;
+    })().catch(error=>console.warn("Workflow refresh failed",error)).finally(()=>{ workflowMigration=undefined; });
     return workflowMigration;
 }
 var ComfyApi = class extends EventTarget {
@@ -3158,7 +3164,7 @@ var ComfyApi = class extends EventTarget {
 	async listUserDataFullInfo(dir) {
 		const trimmedDir = trimEnd(dir, "/");
         if (sharedWorkflowBridge() && (trimmedDir === "workflows" || sharedWorkflowPath(trimmedDir))) {
-            await migrateBackendWorkflows(this);
+            await migrateBackendWorkflows(this,true);
             const result = sharedWorkflowCall({ action: "list", dir: trimmedDir });
             if (result.status !== 200) throw Error("Error listing shared workflows: " + result.body);
             return result.body;
