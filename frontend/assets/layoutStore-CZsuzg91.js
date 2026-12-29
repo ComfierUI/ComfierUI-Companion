@@ -95000,6 +95000,82 @@ function createLayoutEditor(host) {
 		const free = drop.freeOffset !== drop.offset
 			? containerCandidates(p, {...drop, offset: drop.freeOffset})
 			: moving;
+		// Resolve same-lane barriers before collision sorting, for both preview and commit.
+		// Use the original boxes, never a previous preview's displaced positions.
+		if (p.baseBoxes && moving.length === 1) {
+			const g = moving[0], edge = physicalEdge(g), track = g.track || 1;
+			const sameLane = peer => physicalEdge(peer) === edge && (peer.track || 1) === track;
+			const origin = p.baseBoxes.find(b => b.id === g.id);
+			if (origin && sameLane(p.anchor) && !fullLane(g)) {
+				const vertical = g.flow === "vertical", ws = workspace();
+				const start = vertical ? "top" : "left", end = vertical ? "bottom" : "right";
+				const size = origin[end] - origin[start], travel = ws[end] - ws[start] - size;
+				if (travel > 0) {
+					const raw = ws[start] + travel * free[0].offset;
+					let low = ws[start], high = low + travel;
+					for (const peer of originals) {
+						if (peer.id === g.id || !sameLane(peer)) continue;
+						const hit = p.baseBoxes.find(b => b.id === peer.id);
+						if (!hit) continue;
+						const before = hit[start] - size - 4, after = hit[end] + 4;
+						let side = origin[end] <= hit[start] ? -1 : 1;
+						p.dragSides ??= new Map();
+						side = p.dragSides.get(peer.id) ?? side;
+						if (raw >= after - 0.001) side = 1;
+						else if (raw <= before + 0.001) side = -1;
+						p.dragSides.set(peer.id, side);
+						if (side < 0) high = Math.min(high, before);
+						else low = Math.max(low, after);
+					}
+					if (low <= high) g.offset = clamp(g.offset, (low - ws[start]) / travel, (high - ws[start]) / travel);
+				}
+			}
+		}
+		// A shared percentage shears groups of unequal lengths. Solve one translation
+		// in CSS pixels against the immutable drag-start geometry instead.
+		let rigid = null;
+		if (moving.length > 1 && p.baseBoxes && p.anchors.every(a => a.flow === drop.flow)) {
+			const ws = workspace(), vertical = drop.flow === "vertical";
+			const start = vertical ? "top" : "left", end = vertical ? "bottom" : "right";
+			const boxesById = new Map(p.baseBoxes.map(b => [b.id, b]));
+			const anchor = boxesById.get(p.anchor.id);
+			if (!anchor || moving.some(g => !boxesById.has(g.id))) return null;
+			const travel = ws[end] - ws[start] - (anchor[end] - anchor[start]);
+			const delta = offset => ws[start] + offset * travel - anchor[start];
+			let low = -Infinity, high = Infinity;
+			const cuts = [];
+			for (const g of moving) {
+				const box = boxesById.get(g.id);
+				low = Math.max(low, ws[start] - box[start]);
+				high = Math.min(high, ws[end] - box[end]);
+				for (const peer of originals) {
+					if (ids.has(peer.id) || physicalEdge(peer) !== physicalEdge(g) || (peer.track || 1) !== g.track) continue;
+					const hit = boxesById.get(peer.id);
+					if (hit) cuts.push([hit[start] - 4 - box[end], hit[end] + 4 - box[start]]);
+				}
+			}
+			if (low > high) return null;
+			let ranges = [[low, high]];
+			for (const [a,b] of cuts) {
+				ranges = ranges.flatMap(([l,r]) => b <= l || a >= r ? [[l,r]] :
+					[...(l <= a ? [[l,a]] : []), ...(b <= r ? [[b,r]] : [])]);
+			}
+			if (!ranges.length) return null;
+			const lane = JSON.stringify(moving.map(g => [physicalEdge(g), g.track]));
+			const raw = clamp(delta(drop.freeOffset ?? drop.offset), low, high);
+			const containing = x => ranges.find(([l,r]) => x >= l - 1e-6 && x <= r + 1e-6);
+			const previous = p.groupLane === lane ? p.groupDelta :
+				p.anchors.every((a,i) => physicalEdge(a) === physicalEdge(moving[i]) && (a.track || 1) === moving[i].track) ? 0 : raw;
+			const distance = ([l,r]) => Math.abs(raw - clamp(raw,l,r));
+			const [l,r] = containing(raw) || containing(previous) || ranges.sort((a,b) => distance(a)-distance(b))[0];
+			const shift = clamp(delta(drop.offset),l,r);
+			rigid = {lane, shift, start, boxesById};
+			for (const g of moving) {
+				const box = boxesById.get(g.id);
+				const span = ws[end] - ws[start] - (box[end] - box[start]);
+				g.offset = span > 0 ? clamp((box[start] + shift - ws[start]) / span,0,1) : 0;
+			}
+		}
 		const pending = moving.map(g => g.id);
 		for (let index = 0; index < pending.length; index++) {
 			const current = overrides.get(pending[index]);
@@ -95031,6 +95107,15 @@ function createLayoutEditor(host) {
 		}
 		const candidates = [...overrides.values()];
 		if (candidates.some(g => {const box = previewBox(g, candidates); return !box || box.blocked;})) return null;
+		if (rigid) {
+			for (const g of moving) {
+				const box = previewBox(g, candidates);
+				const expected = rigid.boxesById.get(g.id)[rigid.start] + rigid.shift;
+				if (!box || Math.abs(box[rigid.start] - expected) > 0.01) return null;
+			}
+			p.groupLane = rigid.lane;
+			p.groupDelta = rigid.shift;
+		}
 		return {moving, candidates, groups: originals.map(g => overrides.get(g.id) || g)};
 	}
 	function setContainerPreview(p, groups) {
