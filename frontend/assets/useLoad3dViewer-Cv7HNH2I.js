@@ -280,7 +280,7 @@ var useLoad3dViewer = (node) => {
 				cameraType.value = cameraConfig.cameraType ?? source.getCurrentCameraType();
 				fov.value = cameraConfig.fov || source.cameraManager.perspectiveCamera.fov;
 			}
-			if (lightConfig) lightIntensity.value = lightConfig.intensity || 1;
+			if (lightConfig) lightIntensity.value = lightConfig.intensity ?? 1;
 			else lightIntensity.value = 1;
 			if (modelConfig) {
 				upDirection.value = modelConfig.upDirection;

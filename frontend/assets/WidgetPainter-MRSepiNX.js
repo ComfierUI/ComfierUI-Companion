@@ -1,5 +1,5 @@
 import "./rolldown-runtime-xtsTai4I.js";
-import { Dt as withDirectives, E as withModifiers, Et as withCtx, F as createBaseVNode, G as defineComponent, H as createTextVNode, Jt as normalizeClass, Kt as unref, L as createCommentVNode, Lt as ref, O as Fragment, P as computed, Q as mergeModels, R as createElementBlock, St as watch, U as createVNode, Xt as normalizeStyle, Zt as toDisplayString, lt as openBlock, ot as onMounted, st as onUnmounted, w as vShow, xt as useTemplateRef, yt as useModel } from "./vendor-vue-core-C1utdb0s.js";
+import { Dt as withDirectives, E as withModifiers, Et as withCtx, F as createBaseVNode, G as defineComponent, H as createTextVNode, Jt as normalizeClass, Kt as unref, L as createCommentVNode, Lt as ref, O as Fragment, P as computed, Q as mergeModels, R as createElementBlock, St as watch, U as createVNode, Xt as normalizeStyle, Zt as toDisplayString, lt as openBlock, ot as onMounted, st as onUnmounted, rt as onBeforeUnmount, w as vShow, xt as useTemplateRef, yt as useModel } from "./vendor-vue-core-C1utdb0s.js";
 import { b as useElementSize } from "./vendor-vueuse-BxKIIsKg.js";
 import { an as getEffectiveHardness, cn as setNodeWidgetValue, go as useNodeOutputStore, il as useWidgetValueStore, in as getEffectiveBrushSize, ll as widgetId, o as app, rn as StrokeProcessor } from "./layoutStore-CZsuzg91.js";
 import { i as api } from "./api-Bt-fGt5a.js";
@@ -14,12 +14,14 @@ var PAINTER_TOOLS = {
 	BRUSH: "brush",
 	ERASER: "eraser"
 };
+const comfierPainterDrafts=new WeakMap();
 function usePainter(nodeId, options) {
 	const { canvasEl, cursorEl, modelValue } = options;
 	const { t } = useI18n();
 	const nodeOutputStore = useNodeOutputStore();
 	const toastStore = useToastStore();
 	const isDirty = ref(false);
+    let boundWidget=null, pendingCanvas=null, drawingRevision=0;
 	const cursorVisible = ref(false);
 	const inputImageUrl = ref(null);
 	const isImageInputConnected = ref(false);
@@ -289,7 +291,7 @@ function usePainter(nodeId, options) {
 			hasBaseSnapshot = true;
 		}
 		isDrawing = true;
-		isDirty.value = true;
+		isDirty.value = true;drawingRevision++;
 		snapshotBrush();
 		strokeProcessor = new StrokeProcessor(Math.max(1, strokeBrush.radius / 2));
 		strokeProcessor.addPoint(point);
@@ -364,7 +366,7 @@ function usePainter(nodeId, options) {
 		const ctx = getCtx();
 		if (!el || !ctx) return;
 		ctx.clearRect(0, 0, el.width, el.height);
-		isDirty.value = true;
+		isDirty.value = true;drawingRevision++;
 		modelValue.value = "";
 	}
 	function updateCursorPos(e) {
@@ -439,10 +441,12 @@ function usePainter(nodeId, options) {
 		};
 	}
 	async function serializeValue() {
-		const el = canvasEl.value;
-		if (!el) return modelValue.value;
+		const el=canvasEl.value??pendingCanvas;
+        if(!el)return modelValue.value;
 		if (!isDirty.value && modelValue.value) return modelValue.value;
-		const blob = await new Promise((resolve) => el.toBlob(resolve, "image/png"));
+		const revision=drawingRevision, oldDraft=boundWidget&&comfierPainterDrafts.get(boundWidget);
+        endStroke();
+        const blob = await new Promise((resolve) => el.toBlob(resolve, "image/png"));
 		if (!blob) return modelValue.value;
 		const name = `painter-${nodeId}-${Date.now()}.png`;
 		const body = new FormData();
@@ -488,15 +492,19 @@ function usePainter(nodeId, options) {
 			throw new Error(detail);
 		}
 		const result = `${data.name} [input]`;
-		modelValue.value = result;
-		isDirty.value = false;
+		if(drawingRevision===revision && (!boundWidget||comfierPainterDrafts.get(boundWidget)===oldDraft)){
+            modelValue.value=result;
+            if(boundWidget)boundWidget.value=result;
+            isDirty.value=false;pendingCanvas=null;
+            if(boundWidget)comfierPainterDrafts.delete(boundWidget);
+        }
 		return result;
 	}
 	function registerWidgetSerialization() {
 		const node = litegraphNode.value;
 		if (!node?.widgets) return;
 		const targetWidget = node.widgets.find((w) => w.name === "mask");
-		if (targetWidget) targetWidget.serializeValue = serializeValue;
+		if(targetWidget){boundWidget=targetWidget;targetWidget.serializeValue=serializeValue;}
 	}
 	function restoreCanvas() {
 		const parsed = parseMaskFilename(modelValue.value);
@@ -509,7 +517,7 @@ function usePainter(nodeId, options) {
 		const img = new Image();
 		img.crossOrigin = "anonymous";
 		img.onload = () => {
-			if (!canvasEl.value) return;
+			if(!canvasEl.value||isDirty.value)return;
 			canvasWidth.value = img.naturalWidth;
 			canvasHeight.value = img.naturalHeight;
 			mainCtx = null;
@@ -536,9 +544,24 @@ function usePainter(nodeId, options) {
 		registerWidgetSerialization();
 		restoreSettingsFromProperties();
 		updateInputImageUrl();
-		restoreCanvas();
-	}
+		const draft=boundWidget&&comfierPainterDrafts.get(boundWidget);
+        if(draft && draft.mask===modelValue.value){
+            const el=canvasEl.value;
+            canvasWidth.value=draft.canvas.width;canvasHeight.value=draft.canvas.height;
+            el.width=draft.canvas.width;el.height=draft.canvas.height;mainCtx=null;
+            getCtx()?.drawImage(draft.canvas,0,0);isDirty.value=true;
+        }else restoreCanvas();
+    }
 	onMounted(initialize);
+    onBeforeUnmount(()=>{
+        if(!boundWidget||!canvasEl.value||!isDirty.value)return;
+        endStroke();
+        const c=document.createElement("canvas");
+        c.width=canvasEl.value.width;c.height=canvasEl.value.height;
+        c.getContext("2d").drawImage(canvasEl.value,0,0);
+        pendingCanvas=c;
+        comfierPainterDrafts.set(boundWidget,{mask:modelValue.value,canvas:c});
+    });
 	onUnmounted(() => {
 		if (rafId) {
 			cancelAnimationFrame(rafId);

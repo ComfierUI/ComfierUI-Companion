@@ -15870,7 +15870,7 @@ var SliderImpl_default = /* @__PURE__ */ defineComponent({
 				onPointerup: _cache[3] || (_cache[3] = (event) => {
 					const target = event.target;
 					if (target.hasPointerCapture(event.pointerId)) {
-						target.releasePointerCapture(event.pointerId);
+                        try{target.releasePointerCapture(event.pointerId);}catch(error){if(error?.name!=="NotFoundError"&&error?.name!=="InvalidStateError")throw error;}
 						emits("slideEnd", event);
 					}
 				})

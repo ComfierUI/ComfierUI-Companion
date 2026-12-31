@@ -44,6 +44,7 @@ var WidgetLegacy_default = /* @__PURE__ */ defineComponent({
 		}
 		function bindWidget() {
 			if (widgetInstance) widgetInstance.triggerDraw = () => {};
+            pointer?.reset();
 			const resolved = findLegacyWidget();
 			if (!resolved) {
 				widgetInstance = void 0;
@@ -61,7 +62,6 @@ var WidgetLegacy_default = /* @__PURE__ */ defineComponent({
 		onMounted(() => {
 			canvasEl.value.width *= scaleFactor;
 			bindWidget();
-			if (!widgetInstance) return;
 			useResizeObserver(canvasEl, draw);
 			watch(() => useColorPaletteStore().activePaletteId, draw);
 			pointer = new CanvasPointer(canvasEl.value);
@@ -70,7 +70,7 @@ var WidgetLegacy_default = /* @__PURE__ */ defineComponent({
 			if (widgetInstance) widgetInstance.triggerDraw = () => {};
 		});
 		whenever(() => !canvasStore.linearMode, bindWidget);
-		watch(() => canvasStore.currentGraph, bindWidget);
+		watch(() => findLegacyWidget()?.widget, bindWidget, {flush:"post"});
 		function draw() {
 			if (!widgetInstance || !node) return;
 			const width = canvasEl.value.getBoundingClientRect().width || canvasEl.value.parentElement.clientWidth;

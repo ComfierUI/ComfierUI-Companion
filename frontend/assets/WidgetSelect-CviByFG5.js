@@ -883,7 +883,7 @@ var FormDropdownMenuItem_default = /* @__PURE__ */ defineComponent({
 		}
 		async function resolveMeshPreview() {
 			if (!isAssetPreviewSupported()) return;
-			const url = await findServerPreviewUrl(toLookupName(props.name));
+			const requestName=props.name;const url = await findServerPreviewUrl(toLookupName(requestName));if(requestName!==props.name)return;
 			if (url) resolvedMeshPreview.value = url;
 		}
 		useIntersectionObserver(mediaContainerRef, ([entry]) => {

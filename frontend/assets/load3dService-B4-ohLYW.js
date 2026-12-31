@@ -2474,7 +2474,7 @@ var Load3dService = class Load3dService {
 			const backgroundPath = (this.getNodeByLoad3d(source)?.properties["Scene Config"])?.backgroundImage;
 			if (backgroundPath) await target.setBackgroundImage(backgroundPath);
 		} else await target.setBackgroundImage("");
-		target.setLightIntensity(source.getLightingManager().lights[1]?.intensity || 1);
+		target.setLightIntensity(source.getLightingManager().lights[1]?.intensity ?? 1);
 		if (sourceCameraType === "perspective") target.setFOV(source.getCameraManager().perspectiveCamera.fov);
 	}
 	handleViewportRefresh(load3d) {

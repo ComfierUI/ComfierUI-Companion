@@ -1,9 +1,9 @@
-# ComfierUI Companion 1.0.32
+# ComfierUI Companion 1.0.40
 
 Companion serves the ComfierUI host frontend, UI Editor, themes, model downloads,
 workflow apps, notifications and host resource monitoring.
 
-The Downloads panel opens the Android repository browser in the app. Drag a Favorites handle to reorder sites or long-press a name to rename or delete it. With ComfierUI 1.0.32 on Android, UI Editor → Sync resends the active colors to compatible apps. Desktop users can share a theme through Profiles.
+The Downloads panel opens the Android repository browser in the app. Drag a Favorites handle to reorder sites or long-press a name to rename or delete it. With ComfierUI 1.0.40 on Android, UI Editor → Sync resends the active colors to compatible apps. Desktop users can share a theme through Profiles.
 
 ## Installation
 
@@ -91,3 +91,9 @@ On the host, open http://127.0.0.1:8147/ for the desktop frontend, using the con
 **Never forward port 8188 or the ComfierUI Companion gateway port through your router or expose them directly to the public internet. Use a private VPN such as Tailscale for access away from home.**
 
 See LICENSE.md for original ComfierUI Companion MIT terms, modified ComfyUI frontend GPLv3 terms, attribution and corresponding-source requirements. Retain those notices when redistributing.
+
+## Workflow templates in 1.0.40
+
+Open Templates → Custom Nodes → Comfier_1_0_40. The two Companion views use the connected server's node inventory. Install the appropriate ComfyUI runtime and weights on the host. Reload after adding files. Muse-Glimmer looks for a matching filename in CLIP Loader. Kandinsky ImageSR needs its diffusion and VAE files. Replace sample media with your own inputs. Review API pricing before queuing Seedance or Topaz jobs.
+
+Bundled examples are adapted from Comfy-Org/workflow_templates v0.11.145 under MIT. The license accompanies the examples in the frontend API module.

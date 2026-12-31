@@ -1242,7 +1242,76 @@ function isValidIndex(value) {
 /**
 * Reads and parses the draft index from localStorage.
 */
+
+const comfierDraftMirrors=new Map();
+let comfierDraftDB, comfierDraftTail=Promise.resolve(), comfierDraftGeneration=0;
+function comfierDraftDatabase(){
+    if(comfierDraftDB)return comfierDraftDB;
+    const opening=new Promise((resolve,reject)=>{
+        const req=indexedDB.open("Comfier.WorkflowRecovery",1);
+        req.onupgradeneeded=()=>req.result.createObjectStore("workspaces");
+        req.onerror=()=>reject(req.error??new Error("Draft DB open failed"));
+        req.onblocked=()=>reject(new Error("Draft DB blocked"));
+        req.onsuccess=()=>{const db=req.result;db.onclose=db.onversionchange=()=>{db.close();comfierDraftDB=undefined;};resolve(db);};
+    });
+    comfierDraftDB=opening;
+    opening.catch(()=>{if(comfierDraftDB===opening)comfierDraftDB=undefined;});
+    return opening;
+}
+async function comfierDraftTransaction(mode,action){
+    for(let attempt=0;attempt<2;attempt++){
+        const db=await comfierDraftDatabase();
+        let tx;
+        try{tx=db.transaction("workspaces",mode);}
+        catch(e){db.close();comfierDraftDB=undefined;if(!attempt)continue;throw e;}
+        return await new Promise((resolve,reject)=>{
+            let req;
+            tx.oncomplete=()=>resolve(req?.result);
+            tx.onabort=tx.onerror=()=>reject(tx.error??new Error("Draft transaction failed"));
+            try{req=action(tx.objectStore("workspaces"),tx);}
+            catch(e){tx.abort();reject(e);}
+        });
+    }
+}
+function comfierDraftWarning(e){
+    console.warn("Workflow recovery",e);
+    try{useToastStore().add({severity:"warn",summary:"Workflow recovery",detail:"Draft recovery could not be saved. Save your workflow explicitly."});}catch{}
+}
+async function comfierHydrateDrafts(){
+    const gen=comfierDraftGeneration;
+    try{
+        const rows=await comfierDraftTransaction("readonly",s=>s.getAll());
+        if(gen!==comfierDraftGeneration)return;
+        for(const r of rows??[])if(r&&typeof r.workspace==="string"&&isValidIndex(r.index)&&r.payloads)comfierDraftMirrors.set(r.workspace,r);
+    }catch(e){console.warn("Recovery storage unavailable",e);}
+}
+function comfierMirrorWorkspace(workspace){
+    let r=comfierDraftMirrors.get(workspace);if(r)return r;
+    r={workspace,index:readIndex(workspace)??createEmptyIndex(),payloads:Object.create(null),revision:null};
+    for(const key of getPayloadKeys(workspace)){const p=readPayload$1(workspace,key);if(p)r.payloads[key]=p;}
+    comfierDraftMirrors.set(workspace,r);return r;
+}
+function comfierCommitDraft(workspace){
+    const r=comfierDraftMirrors.get(workspace);if(!r)return;
+    const copy=JSON.parse(JSON.stringify(r)),gen=comfierDraftGeneration;
+    comfierDraftTail=comfierDraftTail.then(async()=>{
+        if(gen!==comfierDraftGeneration)return;
+        const expected=r.revision??null, revision=globalThis.crypto?.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)),v=>v.toString(16).padStart(8,"0")).join("");
+        copy.revision=revision;
+        await comfierDraftTransaction("readwrite",(store,tx)=>{
+            const get=store.get(workspace);
+            get.onsuccess=()=>{if((get.result?.revision??null)!==expected){tx.abort();return;}store.put(copy,workspace);};
+        });
+        r.revision=revision;
+    }).catch(comfierDraftWarning);
+}
+function comfierClearDrafts(){
+    comfierDraftGeneration++;comfierDraftMirrors.clear();
+    comfierDraftTail=comfierDraftTail.then(()=>comfierDraftTransaction("readwrite",s=>s.clear())).catch(comfierDraftWarning);
+}
+
 function readIndex(workspaceId) {
+    if(comfierDraftMirrors.has(workspaceId))return comfierDraftMirrors.get(workspaceId).index;
 	if (!isStorageReadable()) return null;
 	try {
 		const key = StorageKeys.draftIndex(workspaceId);
@@ -1259,6 +1328,8 @@ function readIndex(workspaceId) {
 * Writes the draft index to localStorage.
 */
 function writeIndex(workspaceId, index) {
+    const r=comfierDraftMirrors.get(workspaceId);
+    if(r){r.index=index;comfierCommitDraft(workspaceId);return true;}
 	if (!isStorageAvailable()) return false;
 	try {
 		const key = StorageKeys.draftIndex(workspaceId);
@@ -1273,6 +1344,7 @@ function writeIndex(workspaceId, index) {
 * Reads a draft payload from localStorage.
 */
 function readPayload$1(workspaceId, draftKey) {
+    if(comfierDraftMirrors.has(workspaceId))return comfierDraftMirrors.get(workspaceId).payloads[draftKey]??null;
 	if (!isStorageReadable()) return null;
 	try {
 		const key = `${StorageKeys.prefixes.draftPayload}${workspaceId}:${draftKey}`;
@@ -1288,6 +1360,7 @@ __name(readPayload$1, "readPayload");
 * Writes a draft payload to localStorage.
 */
 function writePayload(workspaceId, draftKey, payload) {
+    if(comfierDraftMirrors.has(workspaceId)){comfierDraftMirrors.get(workspaceId).payloads[draftKey]=payload;return true;}
 	if (!isStorageAvailable()) return false;
 	try {
 		const key = `${StorageKeys.prefixes.draftPayload}${workspaceId}:${draftKey}`;
@@ -1302,6 +1375,7 @@ function writePayload(workspaceId, draftKey, payload) {
 * Deletes a draft payload from localStorage.
 */
 function deletePayload(workspaceId, draftKey) {
+    if(comfierDraftMirrors.has(workspaceId)){delete comfierDraftMirrors.get(workspaceId).payloads[draftKey];return;}
 	try {
 		const key = `${StorageKeys.prefixes.draftPayload}${workspaceId}:${draftKey}`;
 		localStorage.removeItem(key);
@@ -1317,6 +1391,7 @@ function deletePayloads(workspaceId, draftKeys) {
 * Gets all draft payload keys for a workspace from localStorage.
 */
 function getPayloadKeys(workspaceId) {
+    if(comfierDraftMirrors.has(workspaceId))return Object.keys(comfierDraftMirrors.get(workspaceId).payloads);
 	if (!isStorageReadable()) return [];
 	const prefix = `${StorageKeys.prefixes.draftPayload}${workspaceId}:`;
 	const keys = [];
@@ -1542,6 +1617,7 @@ function completeWorkflowLogoutTransition() {
 	};
 }
 function clearAllWorkflowStorage() {
+    comfierClearDrafts();
 	const localPrefixes = [
 		StorageKeys.prefixes.draftIndex,
 		StorageKeys.prefixes.draftPayload,
@@ -15483,14 +15559,8 @@ function rekeyGraphId(previousId, nextId, owner) {
 //#region src/lib/litegraph/src/linkDeduplication.ts
 function linkFields(link) {
 	if (!Array.isArray(link)) return link;
-	const [id, origin_id, origin_slot, target_id, target_slot] = link;
-	return {
-		id,
-		origin_id,
-		origin_slot,
-		target_id,
-		target_slot
-	};
+	const [id, origin_id, origin_slot, target_id, target_slot, type] = link;
+    return {id,origin_id,origin_slot,target_id,target_slot,type};
 }
 function remapLinkReferences(data, remapped) {
 	const remap = (id) => remapped.get(id) ?? id;
@@ -21000,6 +21070,7 @@ var LGraphNode = class LGraphNode {
 		return this._state.mode;
 	}
 	set mode(value) {
+        if(!Number.isFinite(value))return;
 		if (setTrackedNodeState(this, "mode", value)) emitNodeFieldWrite(this, {
 			field: "mode",
 			value
@@ -21302,6 +21373,15 @@ var LGraphNode = class LGraphNode {
 		if (this.graph) this.graph.incrementVersion();
 		for (const j in info) {
 			if (!isNodeCanonicalField(j)) continue;
+            if(j==="mode"){
+                const m=info.mode;
+                if(Number.isFinite(m))this.mode=m;
+                else if(typeof m==="string" && /^\s*\d+\s*$/.test(m) && typeof LGraphEventMode[Number(m)]==="string"){
+                    this.mode=Number(m);
+                    console.warn("Restored legacy node mode",this.id,this.mode);
+                }
+                continue;
+            }
 			if (j == "properties") {
 				for (const k in info.properties) {
 					this.properties[k] = info.properties[k];
@@ -21349,7 +21429,7 @@ var LGraphNode = class LGraphNode {
 					if (!w) continue;
 					const input = this.inputs.find((i) => i.widget?.name === w.name);
 					if (input?.label) w.label = input.label;
-					if (w.options.property && this.properties[w.options.property] != void 0) w.value = JSON.parse(JSON.stringify(this.properties[w.options.property]));
+					if (w.options?.property && this.properties[w.options.property] != void 0) w.value = JSON.parse(JSON.stringify(this.properties[w.options.property]));
 				}
 				let positionalIndex = 0;
 				for (const widget of this.widgets) {
@@ -27341,8 +27421,9 @@ var LGraphCanvas = class LGraphCanvas {
 		const rect = canvasEl.getBoundingClientRect();
 		const offsetx = -20 - rect.left;
 		const offsety = -20 - rect.top;
-		dialog.style.left = `${e.clientX + offsetx}px`;
-		dialog.style.top = `${e.clientY + offsety}px`;
+		const [clientX,clientY]=e?[e.clientX,e.clientY]:canvas.mouse;
+		dialog.style.left = `${clientX + offsetx}px`;
+		dialog.style.top = `${clientY + offsety}px`;
 		button.addEventListener("click", inner);
 		if (canvasEl.parentNode == null) throw new TypeError("canvasEl.parentNode was null");
 		canvasEl.parentNode.append(dialog);
@@ -31565,9 +31646,9 @@ node.drawCollapsedSlots(ctx,this.colourGetter);
 			options.title = node.displayType;
 			LGraphCanvas.active_node = node;
 			const slot = node.getSlotInPosition(event.canvasX, event.canvasY);
-			if (slot) {
+			if (slot && (slot.input ? node.inputs[slot.slot] === slot.input : node.outputs[slot.slot] === slot.output)) {
 				menu_info = [];
-				if (node.getSlotMenuOptions) menu_info = node.getSlotMenuOptions(slot);
+				if (node.getSlotMenuOptions) {menu_info=node.getSlotMenuOptions(slot); if(!menu_info?.length)return;}
 				else {
 					if (slot.output ? node.isOutputConnected(slot.slot) : node.isInputConnected(slot.slot)) menu_info.push({
 						content: "Disconnect Links",
@@ -31622,7 +31703,8 @@ node.drawCollapsedSlots(ctx,this.colourGetter);
 		const createDialog = (options) => this.createDialog("<span class='name'>Name</span><input autofocus type='text'/><button>OK</button>", options);
 		const setDirty = () => this.setDirty(true);
 		function inner_option_clicked(v, options) {
-			if (v.content == "Remove Slot") {
+            if(v?.slot&&(!node?.graph||(v.slot.input?node.inputs[v.slot.slot]!==v.slot.input:node.outputs[v.slot.slot]!==v.slot.output)))return;
+            if (v.content == "Remove Slot") {
 				if (!node?.graph) throw new NullGraphError();
 				const info = v.slot;
 				if (!info) throw new TypeError("Found-slot info was null when processing context menu.");
@@ -31705,8 +31787,26 @@ node.drawCollapsedSlots(ctx,this.colourGetter);
 		} };
 	}
 };
+function comfierCleanClipboard(graph) {
+    if(!graph || typeof graph!=="object")return graph;
+    const slots=node=>{
+        for(const list of [node?.inputs,node?.outputs])if(Array.isArray(list))
+            for(const slot of list)if(slot?.slot_index===null)delete slot.slot_index;
+    };
+    slots(graph);
+    if(Array.isArray(graph.nodes))graph.nodes.forEach(slots);
+    if(Array.isArray(graph.links))graph.links=graph.links.filter(link=>{
+        if(!link||typeof link!=="object")return false;
+        if(Array.isArray(link))return link.length>=5&&link.slice(0,5).every(v=>v!=null);
+        for(const k of ["id","origin_id","origin_slot","target_id","target_slot"])if(link[k]===null)return false;
+        if(link.type===null)link.type="*";
+        return true;
+    });
+    for(const sub of [graph.subgraphs,graph.definitions?.subgraphs])if(Array.isArray(sub))sub.forEach(comfierCleanClipboard);
+    return graph;
+}
 function initializeClipboardItems(clipboardItems) {
-	const items = cloneDeep(clipboardItems);
+    const items = comfierCleanClipboard(cloneDeep(clipboardItems));
 	return {
 		groups: items.groups ?? [],
 		links: items.links ?? [],
@@ -32121,7 +32221,8 @@ function normalizeSubgraphDefinitions(subgraphs, reservations, state, rootNodes)
 	const clonedSubgraphs = firstById(normalizedIds.subgraphs, (subgraph) => subgraph.id, "subgraph") ?? [];
 	const clonedRootNodes = normalizedIds.rootNodes;
 	for (const [index, subgraph] of clonedSubgraphs.entries()) {
-		dropSameOwnerDuplicates(subgraph);
+		if(Array.isArray(subgraph.links))subgraph.links=subgraph.links.map(linkFields);
+        dropSameOwnerDuplicates(subgraph);
 		clonedSubgraphs[index] = normalizeConfiguredTopology(subgraph);
 	}
 	deduplicateClonedSubgraphNodeIds(clonedSubgraphs, reservations.nodeIds, state, clonedRootNodes);
@@ -34562,8 +34663,8 @@ var Subgraph = class extends LGraph {
 			this.widgets.length = 0;
 			for (const widget of widgets) this.widgets.push(widget);
 		}
-		this.inputNode.configure(data.inputNode);
-		this.outputNode.configure(data.outputNode);
+		if(data.inputNode)this.inputNode.configure(data.inputNode);
+		if(data.outputNode)this.outputNode.configure(data.outputNode);
 		for (const node of this.nodes) node.updateComputedDisabled();
 	}
 	configure(data, keep_old) {
@@ -36451,7 +36552,7 @@ var useWorkflowDraftStoreV2 = defineStore("workflowDraftV2", () => {
 	*/
 	function loadIndex() {
 		const workspaceId = currentWorkspaceId();
-		const cached = getCachedIndex(workspaceId);
+		const cached = comfierDraftMirrors.get(workspaceId)?.index ?? getCachedIndex(workspaceId);
 		if (cached) return cached;
 		const stored = readIndex(workspaceId);
 		if (stored) {
@@ -36492,12 +36593,8 @@ var useWorkflowDraftStoreV2 = defineStore("workflowDraftV2", () => {
 		const { index: newIndex, evicted } = upsertEntry(index, path, {
 			...meta,
 			updatedAt: now
-		}, 32);
-		if (!persistIndex(newIndex)) {
-			deletePayload(workspaceId, draftKey);
-			persistIndex(index);
-			return false;
-		}
+		}, Number.MAX_SAFE_INTEGER);
+        if(!persistIndex(newIndex))return handleQuotaExceeded(path,data,meta);
 		deletePayloads(workspaceId, evicted);
 		return true;
 	}
@@ -36514,47 +36611,13 @@ var useWorkflowDraftStoreV2 = defineStore("workflowDraftV2", () => {
 	* caller will already see `false` and surface the toast. A subsequent
 	* `saveDraft` will re-converge the index via `removeOrphanedEntries`.
 	*/
-	function handleQuotaExceeded(path, data, meta) {
-		const workspaceId = currentWorkspaceId();
-		const draftKey = hashPath(path);
-		let currentIndex = loadIndex();
-		let evictedCount = 0;
-		while (currentIndex.order.length > 0) {
-			const oldestKey = currentIndex.order.find((key) => key !== draftKey);
-			if (!oldestKey) break;
-			const oldestEntry = currentIndex.entries[oldestKey];
-			if (!getIndexEntry(currentIndex, oldestKey)) {
-				currentIndex = stripOrderKey(currentIndex, oldestKey);
-				continue;
-			}
-			const result = removeEntry(currentIndex, oldestEntry.path);
-			currentIndex = result.index;
-			if (result.removedKey) {
-				deletePayload(workspaceId, result.removedKey);
-				evictedCount++;
-			}
-			const now = Date.now();
-			if (writePayload(workspaceId, draftKey, {
-				data,
-				updatedAt: now
-			})) {
-				const { index: finalIndex } = upsertEntry(currentIndex, path, {
-					...meta,
-					updatedAt: now
-				}, 32);
-				if (!persistIndex(finalIndex)) {
-					deletePayload(workspaceId, draftKey);
-					persistIndex(currentIndex);
-					return false;
-				}
-				return true;
-			}
-		}
-		persistIndex(currentIndex);
-		reportQuotaExhausted(currentIndex, evictedCount, payloadByteSize(data));
-		markStorageUnavailable();
-		return false;
-	}
+    function handleQuotaExceeded(path,data,meta){
+        const workspaceId=currentWorkspaceId(),draftKey=hashPath(path),now=Date.now();
+        const r=comfierMirrorWorkspace(workspaceId);
+        r.payloads[draftKey]={data,updatedAt:now};
+        const {index}=upsertEntry(r.index,path,{...meta,updatedAt:now},Number.MAX_SAFE_INTEGER);
+        return persistIndex(index);
+    }
 	function getIndexEntry(index, key) {
 		return index.entries[key];
 	}
@@ -36615,10 +36678,12 @@ var useWorkflowDraftStoreV2 = defineStore("workflowDraftV2", () => {
 					updatedAt: oldPayload.updatedAt
 				})) return;
 				if (!persistIndex(result.index)) {
-					deletePayload(workspaceId, result.newKey);
-					return;
-				}
-				deletePayload(workspaceId, result.oldKey);
+                    const r=comfierMirrorWorkspace(workspaceId);
+                    r.payloads[result.newKey]=oldPayload;
+                    persistIndex(result.index);
+                }
+				if(result.oldKey!==result.newKey)deletePayload(workspaceId, result.oldKey);
+                comfierCommitDraft(workspaceId);
 			}
 		}
 	}
@@ -36670,11 +36735,10 @@ var useWorkflowDraftStoreV2 = defineStore("workflowDraftV2", () => {
 		if (!payload) return false;
 		try {
 			const workflow = JSON.parse(payload);
-			await app.loadGraphData(workflow, true, true, workflowName);
-			return true;
+			return await app.loadGraphData(workflow, true, true, workflowName)!==false;
 		} catch (err) {
 			console.error("Failed to load persisted workflow", err);
-			onFailure?.();
+            // Preserve the original draft for later recovery.
 			return false;
 		}
 	}
@@ -39744,7 +39808,7 @@ function updatePendingWarnings(workflow, updates) {
 //#endregion
 //#region src/platform/workflow/core/utils/workflowToClipboardItems.ts
 function workflowToClipboardItems(workflow) {
-	const graph = structuredClone(workflow);
+    const graph = comfierCleanClipboard(structuredClone(workflow));
 	return {
 		nodes: graph.nodes ?? [],
 		groups: (graph.groups ?? []).map((group) => ({
@@ -39752,7 +39816,7 @@ function workflowToClipboardItems(workflow) {
 			id: group.id
 		})),
 		reroutes: getReroutes(graph),
-		links: getLinks(graph),
+		links: comfierCleanClipboard({links:getLinks(graph)}).links,
 		subgraphs: flattenSubgraphs(graph.definitions?.subgraphs ?? [])
 	};
 }
@@ -40319,7 +40383,7 @@ function _useNewUserService() {
 			pendingCallbacks.value = [];
 			return;
 		}
-		await settingStore.set("Comfy.InstalledVersion", null);
+		void settingStore.set("Comfy.InstalledVersion", null).catch(error=>console.warn("Installed version save failed",error));
 		for (const callback of pendingCallbacks.value) try {
 			await callback();
 		} catch (error) {
@@ -42990,7 +43054,11 @@ var NodeSearchService = class {
 	searchNode(query, filters = [], options, extraOptions = {}) {
 		const { matchWildcards = true } = extraOptions;
 		const wildcard = matchWildcards ? "*" : void 0;
-		const matchedNodes = this.nodeFuseSearch.search(query);
+		const cache=this._matched??=new Map();
+        const matchedNodes=cache.get(query)??this.nodeFuseSearch.search(query);
+        cache.delete(query);cache.set(query,matchedNodes);
+        if(cache.size>12)cache.delete(cache.keys().next().value);
+        if(!filters.length)return matchedNodes.slice(0,options?.limit||undefined);
 		const results = matchedNodes.filter((node) => {
 			return filters.every((filterAndValue) => {
 				const { filterDef, value } = filterAndValue;
@@ -45993,7 +46061,9 @@ function dynamicComboWidget(node, inputName, untypedInputData, appArg, widgetNam
 		const names = new Set(widgetNames);
 		for (const name of removedValues?.keys() ?? []) names.add(name);
 		for (const name of names) {
-			const addedWidget = widgets.find((widget) => widget.name === name);
+			const [ownerName,linkedIndex]=name.split("\u0000linked:");
+            const owner=widgets.find(w=>w.name===ownerName);
+            const addedWidget=linkedIndex===undefined?owner:owner?.linkedWidgets?.[Number(linkedIndex)];
 			if (!addedWidget) continue;
 			const removed = removedValues?.get(name);
 			const positionalIndex = widgets.filter((widget) => widget.serialize !== false).indexOf(addedWidget);
@@ -46008,9 +46078,13 @@ function dynamicComboWidget(node, inputName, untypedInputData, appArg, widgetNam
 		const previous = captureInputLayout(node);
 		const inputLinks = new Map(previous.links);
 		const removedInputs = remove(node.inputs, isInGroup);
-		for (const widget of remove(node.widgets, isInGroup)) {
+		const owned=new Set(node.widgets.filter(isInGroup));
+        for(const child of [...owned])for(const linked of child.linkedWidgets??[])owned.add(linked);
+        for(const widget of remove(node.widgets,w=>owned.has(w))){
 			const optionValues = removedWidgetValues.get(removedOption) ?? /* @__PURE__ */ new Map();
-			optionValues.set(widget.name, {
+			const owner=[...owned].find(w=>w.linkedWidgets?.includes(widget));
+            const key=owner?owner.name+"\u0000linked:"+owner.linkedWidgets.indexOf(widget):widget.name;
+            optionValues.set(key,{
 				type: widget.type,
 				value: widget.value
 			});
@@ -48962,7 +49036,7 @@ var SearchInput_default = /* @__PURE__ */ defineComponent({
 		const modelValue = useModel(__props, "modelValue");
 		const inputRef = ref(null);
 		function focus() {
-			inputRef.value?.$el?.focus();
+			inputRef.value?.$el?.focus?.();
 		}
 		__expose({ focus });
 		const placeholderText = computed(() => __props.placeholder ?? t("g.searchPlaceholder", { subject: "" }));
@@ -74396,7 +74470,8 @@ var useWorkflowService = () => {
 			});
 			if (confirmed === null) return false;
 			if (confirmed) {
-				if (!await saveWorkflow(workflow)) return false;
+				try{if(!await saveWorkflow(workflow))return false;}
+                catch(error){toastStore.add({severity:"error",summary:"Could not save workflow",detail:String(error?.message??error)});return false;}
 			}
 		}
 		const closingPath = workflow.path;
@@ -77746,8 +77821,9 @@ var useCanvasStore = defineStore("canvas", () => {
 		originalOnChanged = void 0;
 	};
 	const getCanvas = () => {
-		if (!canvas.value) throw new Error("getCanvas: canvas is null");
-		return canvas.value;
+		const current=canvas.value ?? app.canvasOrUndefined;
+		if (!current) throw new Error("getCanvas: canvas is null");
+		return current;
 	};
 	/**
 	* Sets the canvas zoom level from a percentage value
@@ -82886,7 +82962,7 @@ var graphToPrompt = async (graph, options = {}) => {
 		const inputs = {};
 		const { widgets } = node;
 		if (widgets) for (const [i, widget] of widgets.entries()) {
-			if (!widget.name || widget.options.serialize === false) continue;
+			if (!widget.name || widget.options?.serialize === false) continue;
 			const widgetValue = widget.serializeValue ? await widget.serializeValue(node, i) : widget.value;
 			inputs[widget.name] = widget.type === "curve" && widgetValue != null ? {
 				__type__: "CURVE",
@@ -85251,11 +85327,12 @@ function getDroppedAsset(dataTransfer) {
 		previewUrl: asset?.preview_url
 	} : void 0;
 }
-async function fetchDroppedAsset({ name, uri }) {
+async function fetchDroppedAsset({ name, uri },signal,limit=Infinity) {
 	if (!uri) return void 0;
 	try {
-		const response = await fetch(uri);
-		if (!response.ok) return void 0;
+		const response = await fetch(uri,{signal});
+        if(Number(response.headers.get("content-length"))>limit){await response.body?.cancel();throw new Error("Attachment too large");}
+        if (!response.ok) return void 0;
 		const blob = await response.blob();
 		return new File([blob], name, { type: blob.type });
 	} catch {
@@ -86150,7 +86227,7 @@ function pasteClipboardItems(data) {
 		useErrorHandling().toastErrorHandler(err);
 		return true;
 	}
-	const clipboardItems = zClipboardItems.safeParse(parsed);
+	const clipboardItems = zClipboardItems.safeParse(comfierCleanClipboard(parsed));
 	if (!clipboardItems.success) {
 		useErrorHandling().toastErrorHandler(clipboardItems.error);
 		return true;
@@ -86821,6 +86898,7 @@ var ComfyApp = class ComfyApp {
 	* Set up the app on the page
 	*/
 	async setup(canvasEl) {
+        await comfierHydrateDrafts();
 		this.bodyTop = document.getElementById("comfyui-body-top");
 		this.bodyLeft = document.getElementById("comfyui-body-left");
 		this.bodyRight = document.getElementById("comfyui-body-right");
@@ -86990,6 +87068,10 @@ var ComfyApp = class ComfyApp {
 		await useExtensionService().invokeExtensionsAsync("onGraphLoadError", error);
 	}
 	async loadGraphData(graphData, clean = true, restore_view = true, workflow = null, options = {}) {
+        if(!this.isGraphReady || !this.canvasOrUndefined){
+            await useExtensionService().invokeExtensionsAsync("onGraphLoadError",new Error("Workflow requested before canvas initialization"));
+            return false;
+        }
 		const canvasScheduler = useCanvasScheduler();
 		const loadId = ++this.graphLoadSequence;
 		const { checkForRerouteMigration = false, openSource, shareId, deferWarnings = false, skipAssetScans = false, silentAssetErrors = false, workflowNavigationId } = options;
@@ -87282,11 +87364,14 @@ var ComfyApp = class ComfyApp {
 					} catch (error) {
 						console.error("[Telemetry] Workflow context collection failed", error);
 					}
-					forEachNode(this.rootGraph, (node) => {
-						for (const widget of node.widgets ?? []) widget.beforeQueued?.({ isPartialExecution });
-						applyPromotedWidgetControl(node, "beforeQueued");
-					});
+					const queuedNodes=mapUniqueNodes(this.rootGraph,node=>node);
+                    for(const node of queuedNodes){
+                        for(const widget of node.widgets??[])widget.beforeQueued?.({isPartialExecution});
+                        applyPromotedWidgetControl(node,"beforeQueued");
+                    }
 					const queuedWorkflow = useWorkspaceStore().workflow.activeWorkflow;
+                    const savedPath=queuedWorkflow?.path;
+                    const workflowPath=(window.__COMFIER_CLOUD_MODE===true||location.pathname.startsWith("/__comfier_cloud__/"))&&queuedWorkflow?.isPersisted&&!queuedWorkflow.projectId&&savedPath?.startsWith("workflows/")&&!savedPath.includes("..")?savedPath:undefined;
 					const queuedRunErrorKey = executionErrorStore.captureRunErrorKey();
 					const queuedMode = getWorkflowMode(queuedWorkflow);
 					const startTime = performance.now();
@@ -87300,7 +87385,7 @@ var ComfyApp = class ComfyApp {
 						});
 						throw error;
 					});
-					const queuedNodes = collectAllNodes(this.rootGraph);
+					
 					let workflowContext;
 					if (executionContext) workflowContext = toWorkflowExecutionContext(executionContext, {
 						executableNodeCount: Object.keys(p.output).length,
@@ -87318,7 +87403,7 @@ var ComfyApp = class ComfyApp {
 					try {
 						api.authToken = comfyOrgAuthToken;
 						api.apiKey = comfyOrgApiKey ?? void 0;
-						const res = await api.queuePrompt(number, p, {
+						const res = await api.queuePrompt(number, p, {workflowPath,
 							partialExecutionTargets: queueNodeIds,
 							previewMethod
 						});
