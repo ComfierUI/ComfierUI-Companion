@@ -34469,6 +34469,7 @@ var NodeSearchInput_default = /* @__PURE__ */ defineComponent({
 						"aria-autocomplete": "list",
 						"aria-expanded": true,
 						"aria-controls": "results-list",
+                        onInput: (event) => { if (event.isComposing || event.target.composing) searchQuery.value = event.target.value; },
 						"aria-label": unref(t)("g.addNode"),
 						placeholder: unref(t)("g.addNode"),
 						class: "h-6 min-w-[min(300px,80vw)] flex-1 border-none bg-transparent font-inter text-sm text-base-foreground outline-none placeholder:text-muted-foreground",
