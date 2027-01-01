@@ -22954,7 +22954,24 @@ var AppSettingsPanel_default = /* @__PURE__ */ defineComponent({
 		const settingsRoot = ref(null);
 		const page = ref("settings");
 		const canvasPreviewEnabled = ref(window.__comfierCanvasPreview?.enabled || false);
-		const generationDownloadsEnabled = ref(window.ComfierApp?.getGenerationDownloadDestination?.() === "downloads");
+		const canLink=window.ComfierApp?.getWorkspaceMode?.()==="hosted"&&!!window.ComfierApp?.sharedWorkflowRequest;
+        const linked=ref(false),linkPending=ref(false),syncNote=ref(""),confirmLink=ref(false);
+        function readLink(){
+            try{linked.value=!!window.__comfierWorkflowLink?.enabled();}
+            catch(error){syncNote.value=error.message;}
+        }
+        readLink();
+        useEventListener(window,"comfier-sync-ready",readLink);
+        useEventListener(window,"comfier-sync-status",e=>{syncNote.value=e.detail;readLink();});
+        async function setLink(enabled){
+            confirmLink.value=false;linkPending.value=true;
+            try{
+                if(!window.__comfierWorkflowLink)throw Error("Waiting for Companion.");
+                await window.__comfierWorkflowLink.change(enabled);
+            }catch(error){syncNote.value=error.message;}
+            finally{readLink();linkPending.value=false;}
+        }
+        const generationDownloadsEnabled = ref(window.ComfierApp?.getGenerationDownloadDestination?.() === "downloads");
 		const diagnosticsEnabled = ref(window.__comfierDiagnosticSuite?.isEnabled() ?? false);
 		const diagnosticsReady = ref(Boolean(window.__comfierDiagnosticSuite));
 		let usageGuide;
@@ -23017,7 +23034,17 @@ var AppSettingsPanel_default = /* @__PURE__ */ defineComponent({
 				header(false),
 				toggle("ui-diagnostics-row", t("comfierTest.diagnosticMode"), diagnosticsEnabled.value, event => event.target.checked ? window.__comfierDiagnosticSuite?.enable() : window.__comfierDiagnosticSuite?.disable(), !diagnosticsReady.value),
 				owned(device?.rows?.notifications, "notifications"),
-				toggle("comfier-canvas-preview-row", "Canvas Live Gallery Mode", canvasPreviewEnabled.value, event => { window.__comfierCanvasPreview?.setEnabled(event.target.checked); canvasPreviewEnabled.value = event.target.checked; }),
+				canLink?toggle("comfier-sync-row","Sync workflows with host",linked.value,e=>{
+                    e.target.checked=linked.value;
+                    if(linked.value)setLink(false);else confirmLink.value=true;
+                },linkPending.value):null,
+                canLink&&confirmLink.value?createBaseVNode("div",{class:"comfier-settings-row"},[
+                    createBaseVNode("span",null,"Merge workflows? Future changes and deletions sync both ways."),
+                    createBaseVNode("button",{type:"button",onClick:()=>setLink(true)},"Enable"),
+                    createBaseVNode("button",{type:"button",onClick:()=>confirmLink.value=false},"Cancel")
+                ]):null,
+                canLink&&syncNote.value?createBaseVNode("small",{role:"status"},syncNote.value):null,
+                toggle("comfier-canvas-preview-row", "Canvas Live Gallery Mode", canvasPreviewEnabled.value, event => { window.__comfierCanvasPreview?.setEnabled(event.target.checked); canvasPreviewEnabled.value = event.target.checked; }),
 				toggle("comfier-preview-popup-row", "App Mode Generation Preview", appMode.generationPreview.enabled, event => appMode.setPreviewPopupEnabled(event.target.checked)),
 				window.ComfierApp?.getGenerationDownloadDestination && window.ComfierApp?.setGenerationDownloadDestination ? toggle("comfier-generation-download-row", "Auto Download Complete Generations", generationDownloadsEnabled.value, event => { generationDownloadsEnabled.value = event.target.checked; window.ComfierApp.setGenerationDownloadDestination(event.target.checked ? "downloads" : "disabled"); }) : createCommentVNode("", true),
 				owned(device?.rows?.reconnect, "reconnect"),
@@ -23057,7 +23084,7 @@ function createDownloads(host, managerStore) {
 	const jobs = window.__comfierRuntime.scope("downloads");
 	const requests = window.__comfierDocument.requests();
 	const pollRequests = window.__comfierDocument.requests();
-    const deviceModels = () => typeof window.ComfierLocalLab?.deviceDownloadRequest === "function";
+    const deviceModels = () => (window.ComfierApp?.getWorkspaceMode?.()??(window.__COMFIER_LOCAL_MODE?'local-lab':''))!=='hosted' && typeof window.ComfierLocalLab?.deviceDownloadRequest === "function";
     const deviceReplies = new Map();
     function deviceReply(id,result) { const pending=deviceReplies.get(id);if(!pending)return;deviceReplies.delete(id);pending.resolve(new Response(typeof result.body==="string"?result.body:JSON.stringify(result.body),{status:result.status,headers:{"Content-Type":"application/json"}})); }
     function deviceRequest(path,options={}) {
@@ -23074,7 +23101,20 @@ function createDownloads(host, managerStore) {
 	let repositoryDropdown = null;
     let repositorySites = [];
     const hostedWorkflows=window.ComfierApp?.getWorkspaceMode?.()==="hosted" && !!window.ComfierApp?.sharedWorkflowRequest;
-    let linkButton,linkStatus,linkBusy=false,linkAgain=false;
+    let linkBusy=false,linkAgain=false;
+    const flowAPI={
+        enabled:()=>!!deviceFlow("hostSyncStatus"),
+        async change(enabled){
+            if(enabled){
+                if(linkBusy)throw Error("Sync in progress. Try again when it finishes.");
+                await syncGraphs(true);
+            }else{
+                const profile=deviceFlow("hostSyncStatus");
+                if(profile)deviceFlow("hostSyncToggle",{enabled:false,profile});
+                flowMessage("Sync off. Both copies kept.");
+            }
+        }
+    };
     function deviceFlow(action,data={}){
         if(stopped || window.ComfierApp?.getWorkspaceMode?.()!=="hosted")throw Error("Companion disconnected");
         const result=JSON.parse(window.ComfierApp.sharedWorkflowRequest(JSON.stringify({action,...data})));
@@ -23082,7 +23122,7 @@ function createDownloads(host, managerStore) {
         return result.body;
     }
     function flowMessage(text){
-        if(linkStatus)linkStatus.textContent=text;
+        window.dispatchEvent(new CustomEvent("comfier-sync-status",{detail:text}));
     }
     async function hostFlow(payload){
         const opts={credentials:"same-origin",cache:"no-store"};
@@ -23103,7 +23143,7 @@ function createDownloads(host, managerStore) {
             if(!profile||!Array.isArray(host.files))throw Error("Update Companion to 1.0.32 or later.");
             if(enable===true)deviceFlow("hostSyncToggle",{profile,enabled:true});
             else if(profile!==linked)throw Error("Different Companion profile. Workflow sync paused.");
-            if(linkButton)linkButton.textContent="Stop workflow sync";
+            
             const {local,base,removed}=deviceFlow("hostSyncSnapshot",{profile});
             const localMap=new Map(local.map(x=>[x.path,x.hash]));
             const remote=new Map(host.files.map(x=>["workflows/"+x.path,x]));
@@ -23189,34 +23229,6 @@ function createDownloads(host, managerStore) {
             linkBusy=false;
             if(linkAgain&&!stopped){linkAgain=false;syncGraphs();}
         }
-    }
-    function workflowControls(form){
-        if(!hostedWorkflows)return;
-        const button=document.createElement("button"),status=document.createElement("p");
-        linkButton=button;linkStatus=status;
-        button.type="button";button.className="comfier-download-url-submit";
-        status.setAttribute("role","status");
-        form.append(button,status);
-        let confirming=false;
-        function label(){
-            button.textContent=deviceFlow("hostSyncStatus")?"Stop workflow sync":"Sync workflows with host";
-        }
-        label();
-        button.onclick=async()=>{
-            if(linkBusy){flowMessage("Sync in progress. Try again when it finishes.");return;}
-            const profile=deviceFlow("hostSyncStatus");
-            if(profile){
-                deviceFlow("hostSyncToggle",{enabled:false,profile});
-                label();flowMessage("Sync off. Both copies kept.");return;
-            }
-            if(!confirming){
-                confirming=true;button.textContent="Enable two-way sync and deletions";
-                flowMessage("Merge this Companion workspace with the host. Future saves, renames and deletions apply on both sides.");
-                return;
-            }
-            confirming=false;button.disabled=true;
-            try{await syncGraphs(true);}finally{button.disabled=false;if(!stopped)label();}
-        };
     }
     let desktopFavorites, syncButton, favoriteEditor, profile="", desktopItems=[], busySync=false, pendingSync=false, pendingToggle=false, latestRemote=[];
     const nativeSync=window.ComfierApp?.getWorkspaceMode?.()==="hosted" && window.ComfierApp?.requestFavoriteSync;
@@ -23607,7 +23619,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		urlDownloadButton.className = "comfier-download-url-submit";
 		urlDownloadButton.textContent = "Download";
 		form.append(urlDownloadButton);
-        workflowControls(form);
+        
         urlStatus = document.createElement("p");
 		urlStatus.setAttribute("role", "status");
 		urlBody.append(urlStatus);
@@ -23761,6 +23773,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		ensureUrlPanel();
         refreshFavorites();
         syncGraphs();host.openForm(trigger);
+        modelFolderOptions=[];modelFolderValue="";
+        if(urlTarget.value==="models")urlFolders.update({options:[],value:""});
 		browserSessionSupported = false;
 		urlMessage(deviceModels() ? "Loading device folders…" : "Loading host folders…");
 		try {
@@ -24377,6 +24391,7 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 		workflowChoice = null;
 		if (stopped) return;
 		stopped = true;
+        if(window.__comfierWorkflowLink===flowAPI)delete window.__comfierWorkflowLink;
         for(const pending of deviceReplies.values())pending.reject(Error("Downloads removed"));deviceReplies.clear();
 		restartGeneration++;
 		jobs.dispose();
@@ -24447,6 +24462,8 @@ html:root body .comfier-download-url-body .comfier-download-url-submit{display:b
 	window.__comfierPollDownloads = wake;
 	window.__comfierDownloadsMonitor = true;
     if(hostedWorkflows){
+        window.__comfierWorkflowLink=flowAPI;
+        window.dispatchEvent(new Event('comfier-sync-ready'));
         jobs.listen(window,"comfier-workflow-edited",syncGraphs);
         jobs.listen(window,"comfierui-session-reconnected",syncGraphs);
         jobs.listen(window,"focus",syncGraphs);

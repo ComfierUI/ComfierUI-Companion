@@ -46,33 +46,32 @@ LOG = logging.getLogger("ComfierUI-Companion")
 ROUTE = "/comfierui/model-download"
 TASKS_ROUTE = "/comfierui/model-downloads"
 INFO_ROUTE = "/comfierui/capabilities"
-COMPANION_VERSION = "1.0.42"
+COMPANION_VERSION = "1.0.43"
 MAX_REDIRECTS = 8
 MAX_FILE_BYTES = 128 * 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
 PROGRESS_INTERVAL_SECONDS = 2.0
 PROGRESS_BAR_WIDTH = 20
 
-ALLOWED_DIRECTORIES = {
-    "audio_encoders",
-    "checkpoints",
-    "clip",
-    "clip_vision",
-    "controlnet",
-    "diffusers",
-    "diffusion_models",
-    "embeddings",
-    "gligen",
-    "hypernetworks",
-    "loras",
-    "photomaker",
-    "style_models",
-    "text_encoders",
-    "unet",
-    "upscale_models",
-    "vae",
-    "vae_approx",
-}
+def _model_roots():
+    # Existing folders under models plus registered external model roots.
+    base = Path(folder_paths.models_dir).resolve()
+    result = {}
+    for key, entry in list(folder_paths.folder_names_and_paths.items()):
+        if key in {"custom_nodes", "configs", "classifiers", "folder", "input", "output", "temp"}:
+            continue
+        if not set(entry[1] or ()).intersection(ALLOWED_EXTENSIONS | {"folder"}):
+            continue
+        roots = list(folder_paths.get_folder_paths(key))
+        if roots:
+            result[key] = roots
+    if base.is_dir():
+        for path in base.iterdir():
+            if path.is_dir() and not path.name.startswith(".") and not path.is_symlink():
+                if not any(path.resolve() == Path(v).resolve() for roots in result.values() for v in roots):
+                    result["models/" + path.name] = [str(path)]
+    return result
+
 
 ALLOWED_EXTENSIONS = {".safetensors", ".sft", ".ckpt", ".pth", ".pt", ".gguf", ".bin", ".onnx"}
 # Match the packaged repository catalog. Keep authentication-only sites out.
@@ -162,12 +161,7 @@ def _safe_directory(value: object, root_index: object = 0, subdirectory: object 
     if not isinstance(value, str):
         raise web.HTTPBadRequest(text="Missing model directory")
     directory = value.strip()
-    if directory not in ALLOWED_DIRECTORIES:
-        raise web.HTTPBadRequest(text="Unsupported model directory")
-    try:
-        roots = folder_paths.get_folder_paths(directory)
-    except Exception as error:
-        raise web.HTTPBadRequest(text="Unknown ComfyUI model directory") from error
+    roots = _model_roots().get(directory)
     if not roots:
         raise web.HTTPBadRequest(text="No writable path exists for this model directory")
     if isinstance(root_index, bool) or not isinstance(root_index, int) or not 0 <= root_index < len(roots):
@@ -179,7 +173,7 @@ def _safe_directory(value: object, root_index: object = 0, subdirectory: object 
         raise web.HTTPBadRequest(text="Unsafe model subfolder")
     root = Path(roots[root_index]).resolve()
     destination = (root / relative).resolve()
-    if not destination.is_relative_to(root) or (subdirectory and not destination.is_dir()):
+    if not destination.is_relative_to(root) or not destination.is_dir():
         raise web.HTTPBadRequest(text="Unknown or unsafe model subfolder")
     return directory, destination
 
@@ -205,13 +199,11 @@ def _safe_initial_url(value: object) -> str:
 
 def _model_folders():
     choices = []
-    for directory in sorted(ALLOWED_DIRECTORIES):
-        try:
-            roots = folder_paths.get_folder_paths(directory)
-        except Exception:
-            continue
+    for directory, roots in sorted(_model_roots().items()):
         for index, value in enumerate(roots):
             root = Path(value).resolve()
+            if not root.is_dir():
+                continue
             suffix = "" if len(roots) == 1 else f" [root {index + 1}]"
             choices.append(dict(directory=directory, rootIndex=index, subdirectory="", label=directory + suffix, path=str(root)))
             if root.is_dir():

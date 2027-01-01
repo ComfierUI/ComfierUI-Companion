@@ -88053,7 +88053,8 @@ var useSettingStore = defineStore("setting", () => {
 	* @param value - The value to set.
 	*/
 	async function set(key, value) {
-		const applied = await applySettingLocally(key, value);
+        if(key==='Comfy.Canvas.BackgroundImage'&&window.__comfierSetBackground)return window.__comfierSetBackground(value);
+        const applied = await applySettingLocally(key, value);
 		if (applied === void 0) return;
 		await api.storeSetting(key, applied.newValue);
 		const event = settingChangedEvent(settingsById.value[key], key, applied);
@@ -88067,7 +88068,8 @@ var useSettingStore = defineStore("setting", () => {
 		const updatedSettings = {};
 		const telemetryEvents = [];
 		for (const key of Object.keys(settings)) {
-			const applied = await applySettingLocally(key, settings[key]);
+            if(key==='Comfy.Canvas.BackgroundImage'&&window.__comfierSetBackground){await set(key,settings[key]);continue;}
+            const applied = await applySettingLocally(key, settings[key]);
 			if (applied !== void 0) {
 				Object.assign(updatedSettings, { [key]: applied.newValue });
 				const event = settingChangedEvent(settingsById.value[key], key, applied);
@@ -90100,41 +90102,61 @@ const themePng = (() => {
  function validate(value){if(value!==null&&value!==undefined&&(typeof value!=='string'||!/^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+=*$/.test(value)||value.length>Math.ceil(MAX*4/3)+32))throw Error('Invalid canvas image (PNG/WebP, maximum 4 MiB).');return value||null}
  let source=null,activePath=null;
  const settings=useSettingStore(), SETTING='Comfy.Canvas.BackgroundImage';
- async function prepare(value){
-  value=validate(value);if(!value)return '';
-  const blob=await (await fetch(value)).blob();
-  const type=value.startsWith('data:image/webp;')?'image/webp':'image/png';
-  const file=new File([blob], 'comfier-theme-'+(crypto.randomUUID?.()||Date.now())+(type==='image/webp'?'.webp':'.png'),{type});
-  const body=new FormData();body.append('image',file);body.append('subfolder','backgrounds');
-  const response=await api.fetchApi('/upload/image',{method:'POST',body});
-  if(response.status!==200)throw Error('Canvas upload failed: '+response.status);
-  const data=await response.json();
-  if(typeof data.name!=='string'||!data.name||typeof data.subfolder!=='string')throw Error('Canvas upload returned an invalid path.');
-  const params=new URLSearchParams({filename:data.name,type:'input',subfolder:data.subfolder});
-  appendCloudResParam(params,file.name);
-  return api.apiURL('/view?'+params.toString());
- }
- async function apply(value,path,options={}){
-  value=validate(value);
-  // Use the same uploaded-file URL as native Appearance settings.
-  let url=path===undefined ? (value ? settings.get(SETTING)||'' : '') : path;
-  if(value && (!url || url.startsWith('data:')))url=await prepare(value);
-  if(window.ComfierApp?.setCanvasThemeImage){if(!value && url && window.ComfierApp.useRemoteCanvas)window.ComfierApp.useRemoteCanvas();else window.ComfierApp.setCanvasThemeImage(value||'');localStorage.removeItem(STORE);}
-  else if(value)localStorage.setItem(STORE,value);else localStorage.removeItem(STORE);
-  source=value;
-  activePath=url;
-  return settings.set(SETTING,url).then(async()=>{
-    if(source!==value || activePath!==url)return;
-    await nativeGraphTheme.background?.();
-    if(source!==value || activePath!==url)return;
-    if(!value && url && window.ComfierApp?.browserCanvas && window.__comfierCanvasImage?.portable){
-      window.__comfierCanvasImage.portable(url).then(image=>{
-        if(image && !source && activePath===url && settings.get(SETTING)===url)window.ComfierApp.browserCanvas(image);
-      }).catch(error=>console.warn('Canvas transfer unavailable',error));
-    }
-    if(options.warnGallery && url && window.__comfierCanvasPreview?.enabled) warnGallery();
+ // One private slot per Android installation or desktop browser origin.
+ const native=typeof window.ComfierApp?.setCanvasThemeImage==='function';
+ let serial=0,queue=Promise.resolve();
+ function desktop(op,value){
+  return new Promise((resolve,reject)=>{
+   const open=indexedDB.open('comfier-canvas',1);
+   open.onupgradeneeded=()=>open.result.createObjectStore('background');
+   open.onerror=()=>reject(open.error);
+   open.onsuccess=()=>{
+    const db=open.result,tx=db.transaction('background',op==='read'?'readonly':'readwrite'),store=tx.objectStore('background');
+    const req=op==='read'?store.get('current'):value?store.put(value,'current'):store.delete('current');
+    tx.oncomplete=()=>{db.close();resolve(req.result)};
+    tx.onabort=()=>{db.close();reject(tx.error)};
+   };
   });
  }
+ async function prepare(value){
+  if(!value)return '';
+  validate(value);
+  const image=new Image();image.src=value;await image.decode();
+  return value;
+ }
+ async function apply(value,path,options={}){
+  const id=++serial;
+  const valid=()=>id===serial&&(!options.valid||options.valid());
+  if(!value && path){
+   const response=await fetch(path);
+   if(!response.ok)throw Error('Canvas image unavailable');
+   value=await toWebp(await response.blob());
+  }
+  const data=await prepare(value);
+  if(!valid())return;
+  const commit=async()=>{
+   if(!valid())return;
+   const url=data?URL.createObjectURL(await (await fetch(data)).blob()):'';
+   if(!valid()){if(url)URL.revokeObjectURL(url);return;}
+   try{
+    if(!options.restore){
+     if(native)window.ComfierApp.setCanvasThemeImage(data);
+     else await desktop('write',data);
+    }
+   }catch(error){if(url)URL.revokeObjectURL(url);throw error;}
+   localStorage.removeItem(STORE);
+   const old=activePath;
+   source=data||null;activePath=url;
+   settings.settingValues[SETTING]=url;
+   await nativeGraphTheme.background?.();
+   if(old&&old!==url)URL.revokeObjectURL(old);
+   if(options.warnGallery&&url&&window.__comfierCanvasPreview?.enabled)warnGallery();
+  };
+  queue=queue.catch(()=>{}).then(commit);
+  return queue;
+ }
+ window.__comfierSetBackground=path=>path===activePath&&path?Promise.resolve():apply(null,path);
+ window.__comfierPickBackground=async file=>apply(await toWebp(file));
  let warningDialog=null;
  function warnGallery(){
   warningDialog?.close();
@@ -90150,9 +90172,13 @@ const themePng = (() => {
   dialog.addEventListener('close',()=>{release?.();if(warningDialog===dialog)warningDialog=null;dialog.remove();},{once:true});
   document.body.append(dialog);warningDialog=dialog;dialog.showModal();release=registerBackDismiss(close);
  }
- const read=()=>window.ComfierApp?.getCanvasThemeImage ? window.ComfierApp.getCanvasThemeImage() || localStorage.getItem(STORE) : localStorage.getItem(STORE);
- try{const saved=read();if(saved)apply(saved,settings.get(SETTING)||undefined)?.catch(e=>console.warn('Canvas theme could not restore',e));}catch(e){console.warn('Canvas theme image could not load',e)}
- return {MAX,read:readMetadata,readWorkflow,strip,embedWebp,webpImage,toWebp,profileFile,dataUrl,validate,prepare,apply,get:()=>source,url:()=>settings.get(SETTING)||''};
+ settings.settingValues[SETTING]='';
+ Promise.resolve().then(async()=>{
+  const saved=native?window.ComfierApp.getCanvasThemeImage():await desktop('read');
+  const legacy=localStorage.getItem(STORE);
+  if(!serial&&(saved||legacy))await apply(saved||legacy,undefined,{restore:!!saved});
+ }).catch(e=>console.warn('Canvas restore failed',e));
+ return {MAX,revision:()=>serial,read:readMetadata,readWorkflow,strip,embedWebp,webpImage,toWebp,profileFile,dataUrl,validate,prepare,apply,get:()=>source,url:()=>settings.get(SETTING)||''};
 })();
 window.__comfierThemePng=themePng;
 // Per-view canvas image framing. Direct editor owners and viewport/image callbacks only.
@@ -90311,42 +90337,6 @@ window.__comfierCanvasPreview = (() => {
  let enabled=localStorage.getItem(KEY)==='true', generation=0, sequence=0, latestImage=0;
  const pending=new Map(), completed=new Set();
  const local=window.__COMFIER_LOCAL_MODE===true;
- async function galleryRequest(body){
-  const response=await fetch('/comfierui/local/live-gallery',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const value=await response.json();if(!response.ok)throw Error(value.error||'Live gallery storage failed');return value;
- }
- async function preserve(url,valid=()=>true){
-  if(!local)return url;
-  const query=new URL(url,location.href);
-  if(query.origin!==location.origin || !/\/(?:api\/)?view$/.test(query.pathname))throw Error('Live gallery requires a local generated image');
-  const type=query.searchParams.get('type')||'output';
-  const prepared=await galleryRequest({action:'prepare',type,filename:query.searchParams.get('filename'),subfolder:query.searchParams.get('subfolder')||''});
-  const previous=themePng.url();let applied=false;
-  try{
-   if(!valid()){await galleryRequest({action:'cancel',path:prepared.path});return null;}
-   const target=new URL(prepared.url,location.href).href;
-   await new Promise((resolve,reject)=>{const image=new Image();image.onload=resolve;image.onerror=()=>reject(Error('Preserved canvas image unavailable'));image.src=target;});
-   if(!valid()){await galleryRequest({action:'cancel',path:prepared.path});return null;}
-   await themePng.apply(null,target);applied=true;
-   await galleryRequest({action:'commit',path:prepared.path});return target;
-  }catch(error){
-   if(applied)await themePng.apply(null,previous).catch(()=>{});
-   await galleryRequest({action:'cancel',path:prepared.path}).catch(()=>{});throw error;
-  }
- }
- // Migrate existing generated backgrounds, even with the gallery toggle off.
- // Manual uploaded/input backgrounds are not replaced during restoration.
- if(local)Promise.resolve().then(async()=>{
-  const active=await galleryRequest();const current=themePng.url();
-  if(active.url){
-   const committed=new URL(active.url,location.href).href;
-   const existing=current?new URL(current,location.href):null;
-   if(!current || existing.origin===location.origin && (existing.searchParams.get('filename')||'').startsWith('live-gallery-') && existing.href!==committed)await themePng.apply(null,committed);
-   return;
-  }
-  if(!current)return;const url=new URL(current,location.href);
-  if(url.origin===location.origin && /\/(?:api\/)?view$/.test(url.pathname) && ['output','temp'].includes(url.searchParams.get('type')||'output'))await preserve(current,()=>themePng.url()===current);
- }).catch(error=>console.warn('Live gallery image could not migrate',error));
  function setEnabled(value){enabled=!!value;generation++;pending.clear();if(enabled)window.__comfierCanvasImage?.cancel?.();localStorage.setItem(KEY,String(enabled));}
  function capture(detail){
   if(!enabled || !detail?.prompt_id || !detail.output)return;
@@ -90359,7 +90349,7 @@ window.__comfierCanvasPreview = (() => {
  async function complete(id,readOutputs){
   if(!enabled || !id || completed.has(id))return;
   completed.add(id);if(completed.size>512)completed.delete(completed.values().next().value);
-  const request=++sequence, epoch=generation;
+  const request=++sequence, epoch=generation, revision=themePng.revision();
   try{
    const outputs=await readOutputs();
    if(!enabled || epoch!==generation)return;
@@ -90368,12 +90358,11 @@ window.__comfierCanvasPreview = (() => {
    const latest=images.at(-1);if(!latest?.downloadUrl)return;
    const url=new URL(latest.downloadUrl,location.href);
    if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return;
-   if(request<latestImage)return;latestImage=request;
+   if(request<latestImage||themePng.revision()!==revision)return;latestImage=request;
    // Keep the current background until the next completed image has loaded.
    await new Promise((resolve,reject)=>{const image=new Image();image.onload=resolve;image.onerror=()=>reject(Error('Canvas preview image unavailable.'));image.src=url.href;});
-   if(!enabled || epoch!==generation || request!==latestImage)return;
-   if(local)await preserve(url.href,()=>enabled && epoch===generation && request===latestImage);
-   else await themePng.apply(null,url.href);
+   if(!enabled || epoch!==generation || request!==latestImage||themePng.revision()!==revision)return;
+   await themePng.apply(null,url.href,{valid:()=>enabled&&epoch===generation&&request===latestImage});
   }catch(error){completed.delete(id);console.warn('Canvas preview could not update',error);}
  }
  return {get enabled(){return enabled},setEnabled,capture,take,complete};
@@ -90744,7 +90733,7 @@ window.__comfierCanvasPreview = (() => {
     async function loadProfile(profile, kind = "colors", crop = false) {
         profile=splitFontProfile(profile);
         const parts=profileParts(kind);
-        // Complete the upload before making any theme/layout changes.
+        // Decode the image before making any theme/layout changes.
         const initiatingDialog=profileDialog;
         const path=parts[2] ? await themePng.prepare(profile.canvasImage) : undefined;
         if(initiatingDialog && profileDialog!==initiatingDialog)throw Error("Theme load canceled.");
@@ -90793,7 +90782,7 @@ window.__comfierCanvasPreview = (() => {
 			renderRoles();
 		}
         if(withCanvas)window.__comfierCanvasImage?.import?.(profile.canvasFrames||{},false);
-        const canvasResult=withCanvas ? themePng.apply(profile.canvasImage,path,{warnGallery:true}) : null;
+        const canvasResult=withCanvas ? themePng.apply(profile.canvasImage,path,{warnGallery:true}) : withColors&&colors.canvasBg ? themePng.apply(null) : null;
         if(profile.id)localStorage.setItem("comfier.theme.active.v1",profile.id);
         else localStorage.removeItem("comfier.theme.active.v1");
         return canvasResult ? canvasResult.then(()=>true) : true;
@@ -90882,7 +90871,7 @@ window.__comfierCanvasPreview = (() => {
 		if (new Blob([text]).size > MAX_THEME_BYTES) throw Error("Theme file is too large (maximum 6 MiB).");
 		const value = splitFontProfile(JSON.parse(text));
 		const colors = profileColors(value);
-		themePng.validate(value.canvasImage);
+        themePng.validate(value.canvasImage);
 		if (value.canvasImage) value.canvasImage = await themePng.toWebp(value.canvasImage);
 		if (profileParts(kind)[1] && value.layout) window.__comfierLayoutEditor?.validate(value.layout);
 		const name = (typeof value.name === "string" && value.name.trim() ? value.name.trim() : fallback).slice(0, 80);
@@ -90901,7 +90890,19 @@ window.__comfierCanvasPreview = (() => {
 		const list = localProfiles();
 		let suffix = 2;
 		while (list.some((p) => p.name.toLowerCase() === profile.name.toLowerCase())) profile.name = name.slice(0, 70) + " (" + suffix++ + ")";
-		if (value.appearance && window.__comfierLayoutEditor) {
+		if(!value.appearance&&value.layout?.views){
+            const views={};
+            for(const [mode,groups] of Object.entries(value.layout.views)){
+                if(!Array.isArray(groups))continue;
+                const ink=groups.flatMap(g=>Object.entries(g.buttonStyles||{})).find(([id])=>id.endsWith(':host-resources'))?.[1];
+                if(ink?.monitorPalettes||ink?.monitorTextColor){
+                    const prior=window.__comfierLayoutEditor?.exportAppearance()?.views?.[mode];
+                    views[mode]={...(prior||{containers:{},buttons:{}}),resourceColors:ink};
+                }
+            }
+            if(Object.keys(views).length)value.appearance={schemaVersion:1,views};
+        }
+        if (value.appearance && window.__comfierLayoutEditor) {
 			window.__comfierLayoutEditor.validateAppearance(value.appearance);
 			profile.appearance = value.appearance;
 		}
@@ -93703,7 +93704,11 @@ function createLayoutEditor(host) {
 		delete next.monitorFlow;
 		return next;
 	}
-	function exportAppearance() {
+	function monitorPaint(style){
+        return Object.fromEntries(['monitorPalettes','monitorTextColor','background','frameColor','iconColor']
+            .filter(k=>style?.[k]!==undefined).map(k=>[k,copy(style[k])]));
+    }
+    function exportAppearance() {
 		const views = {};
 		for (const [m, groups] of Object.entries(layouts())) {
 			views[m] = {
@@ -93716,6 +93721,8 @@ function createLayoutEditor(host) {
 					buttonDefaults: copy(g.buttonDefaults || {})
 				};
 				for (const [id, v] of Object.entries(g.buttonStyles || {})) views[m].buttons[id] = paletteAppearance(v);
+                for(const id of g.items)if(id.endsWith(':host-resources'))
+                    views[m].resourceColors=monitorPaint({...g.buttonDefaults,...g.buttonStyles?.[id]});
 			}
 		}
 		return {
@@ -93739,6 +93746,8 @@ function createLayoutEditor(host) {
 				buttonDefaults: model.style(a.buttonDefaults || {})
 			};
 			for (const [id, a] of Object.entries(v.buttons)) out[m].buttons[id] = model.style(a);
+            const ink=v.resourceColors??Object.entries(v.buttons).find(([id])=>id.endsWith(':host-resources'))?.[1];
+            if(ink)out[m].resourceColors=model.style(monitorPaint(ink));
 		}
 		return out;
 	}
@@ -93760,12 +93769,18 @@ function createLayoutEditor(host) {
 	}
 	function importAppearance(value) {
 		const next = validatedAppearance(value);
-		const views = copy(layouts());
+        const views = copy(layouts());
+        const fallback=Object.values(next).find(v=>v.resourceColors)?.resourceColors;
+        if(fallback)for(const m of Object.keys(views)){
+            if(!next[m])next[m]=exportAppearance().views[m];
+            next[m].resourceColors??=fallback;
+        }
 		for (const [m, a] of Object.entries(next)) for (const g of views[m] || []) {
 			g.containerStyle = copy(a.containers[g.id]?.containerStyle || {});
 			g.buttonDefaults = copy(a.containers[g.id]?.buttonDefaults || {});
-			g.buttonStyles = Object.fromEntries(g.items.filter((id) => a.buttons[id] || Object.keys(monitorGeometry(g.buttonStyles?.[id])).length).map((id) => [id, {
+			g.buttonStyles = Object.fromEntries(g.items.filter((id) => (id.endsWith(":host-resources")&&a.resourceColors) || a.buttons[id] || Object.keys(monitorGeometry(g.buttonStyles?.[id])).length).map((id) => [id, {
 				...paletteAppearance(a.buttons[id]),
+                ...(id.endsWith(':host-resources')?a.resourceColors:{}),
 				...monitorGeometry(g.buttonStyles?.[id])
 			}]));
 		}
@@ -95841,203 +95856,7 @@ html:root body :is(.ufu-editor-status,.ufu-inspector,.ufu-confirm,.comfier-theme
 }
 //#endregion
 //#region src/comfier/defaultProfile.js
-var defaultProfile = {
-	"schemaVersion": 1,
-	"name": "Default",
-	"colors": {
-		"buttonBg": "#ffffff",
-		"buttonFrame": "#20dff3",
-		"icons": "#ffffff",
-		"panelBg": "#000000",
-		"panelFrame": "#20dff3",
-		"uiText": "#20dff3",
-		"containerBg": "#000000",
-		"containerFrame": "#20dff3",
-		"active": "#20dff3",
-		"progress": "#20dff3",
-		"success": "#20dff3"
-	},
-	"transparency": {
-		"buttonBg": 100,
-		"buttonFrame": 0,
-		"icons": 0,
-		"panelBg": 33,
-		"panelFrame": 0,
-		"uiText": 0,
-		"containerBg": 33,
-		"containerFrame": 0,
-		"active": 66,
-		"progress": 0,
-		"success": 0
-	},
-	"layout": {"schemaVersion":1,"views":{"outerPortrait":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"]},"monitors":{"cpu":true,"ram":true,"gpu":true,"vram":true,"temp":true}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{"curve":6,"frame":1,"height":26,"iconSize":18,"round":false}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":1,"track":1,"placedAt":52,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"sidebar:Bottom_panel":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"canvas:toggle-minimap-button":{},"canvas:toggle-link-visibility-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","sidebar:Bottom_panel","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","canvas:toggle-link-visibility-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"sidebar:Multi_select":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"background":"#00000085","curve":6,"frame":1,"tabBackground":"#00000000"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{},"run:Increment":{},"run:Decrement":{},"run:Batch_Count":{}},"connected":true,"autofill":false,"length":209.5,"thickness":42,"offset":0,"track":1,"placedAt":51,"widthScale":1.0613170037752244,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}],"outerLandscape":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"]},"monitors":{"cpu":true,"ram":true,"gpu":true,"vram":true,"temp":true}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{"curve":6,"frame":1,"height":26,"iconSize":18,"round":false}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":55,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"sidebar:Bottom_panel":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"canvas:toggle-minimap-button":{},"canvas:toggle-link-visibility-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","sidebar:Bottom_panel","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","canvas:toggle-link-visibility-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"sidebar:Multi_select":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"background":"#00000085","curve":6,"frame":1,"tabBackground":"#00000000"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Increment":{},"run:Batch_Count":{},"run:Decrement":{},"run:queue-button":{},"run:queue-mode-menu-trigger":{}},"connected":true,"autofill":false,"length":209.5,"thickness":42,"offset":0.5,"track":1,"placedAt":54,"widthScale":1.0613170037752244,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}],"innerPortrait":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"]},"monitors":{"cpu":true,"ram":true,"gpu":true,"vram":true,"temp":true}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":56,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"sidebar:Bottom_panel":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"sidebar:node-library":{},"canvas:toggle-minimap-button":{},"canvas:toggle-link-visibility-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","sidebar:Bottom_panel","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","canvas:toggle-link-visibility-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"sidebar:job-history":{},"sidebar:assets":{},"sidebar:workflows":{},"sidebar:Multi_select":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"background":"#00000085","curve":6,"frame":1,"tabBackground":"#00000000"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Increment":{},"run:Batch_Count":{},"run:Decrement":{},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{"width":32}},"connected":true,"autofill":false,"length":209.5,"thickness":42,"offset":0.5,"track":1,"placedAt":54,"widthScale":1.0613170037752244,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}],"innerLandscape":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"]},"monitors":{"cpu":true,"ram":true,"gpu":true,"vram":true,"temp":true}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{"minWidth":20,"width":32},"canvas:zoom-controls-button":{"curve":6,"frame":1,"height":26,"iconSize":18,"round":false}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":59,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"sidebar:Bottom_panel":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"sidebar:node-library":{},"canvas:toggle-minimap-button":{},"canvas:toggle-link-visibility-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","sidebar:Bottom_panel","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","canvas:toggle-link-visibility-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"sidebar:job-history":{},"sidebar:assets":{},"sidebar:workflows":{},"sidebar:Multi_select":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"background":"#00000085","curve":6,"frame":1,"tabBackground":"#00000000"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Increment":{},"run:Batch_Count":{"minWidth":40},"run:Decrement":{},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{"minHeight":20,"round":false,"width":32}},"connected":true,"autofill":false,"length":219.75765174243858,"thickness":42,"offset":0.5,"track":1,"placedAt":58,"widthScale":0.9616538724349712,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}]}},
-	"appearance": {
-		"schemaVersion": 1,
-		"views": {
-			"outerPortrait": {
-				"containers": {
-					"action": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"run": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"group-munkce8d": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"sidebar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"topbar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					}
-				},
-				"buttons": {
-					"run:Batch_Count": { "width": 36 },
-					"run:queue-button": { "width": 64 },
-					"workflow:Enter_app_mode": { "width": 64 },
-					"run:queue-overlay-toggle": { "width": 64 },
-					"canvas:zoom-controls-button": { "width": 64 },
-					"canvas:Canvas_Mode": {},
-					"sidebar:easyuse_nodes_map": {},
-					"sidebar:model-library": {},
-					"sidebar:node-library": {},
-					"sidebar:Help": {},
-					"sidebar:App_settings": {}
-				}
-			},
-			"outerLandscape": {
-				"containers": {
-					"action": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"run": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"group-munkce8d": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"sidebar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"topbar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					}
-				},
-				"buttons": {
-					"run:Batch_Count": {},
-					"run:queue-button": {},
-					"workflow:Enter_app_mode": {},
-					"run:queue-overlay-toggle": {},
-					"canvas:zoom-controls-button": {},
-					"canvas:Canvas_Mode": {},
-					"sidebar:easyuse_nodes_map": {},
-					"sidebar:model-library": {},
-					"sidebar:node-library": {},
-					"sidebar:Help": {},
-					"sidebar:App_settings": {}
-				}
-			},
-			"innerPortrait": {
-				"containers": {
-					"action": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"run": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"group-munkce8d": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"sidebar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"topbar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					}
-				},
-				"buttons": {
-					"run:Batch_Count": {},
-					"run:queue-button": {},
-					"workflow:Enter_app_mode": {},
-					"run:queue-overlay-toggle": {},
-					"canvas:zoom-controls-button": {},
-					"canvas:Canvas_Mode": {},
-					"sidebar:easyuse_nodes_map": {},
-					"sidebar:model-library": {},
-					"sidebar:node-library": {},
-					"sidebar:Help": {},
-					"sidebar:App_settings": {}
-				}
-			},
-			"innerLandscape": {
-				"containers": {
-					"action": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"run": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"group-munkce8d": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"sidebar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					},
-					"topbar": {
-						"containerStyle": {},
-						"buttonDefaults": {}
-					}
-				},
-				"buttons": {
-					"run:Batch_Count": {},
-					"run:queue-button": {},
-					"workflow:Enter_app_mode": {},
-					"run:queue-overlay-toggle": {},
-					"canvas:zoom-controls-button": {},
-					"canvas:Canvas_Mode": {},
-					"sidebar:easyuse_nodes_map": {},
-					"sidebar:model-library": {},
-					"sidebar:node-library": {},
-					"sidebar:Help": {},
-					"sidebar:App_settings": {}
-				}
-			}
-		}
-	},
-	"dimensions": {
-		"container": {
-			"frame": 1,
-			"curve": 6
-		},
-		"button": {
-			"frame": 1,
-			"curve": 6,
-			"round": false,
-			"height": 32,
-			"iconSize": 18
-		}
-	}
-};
+var defaultProfile = {"schemaVersion":1,"fontRolesVersion":2,"name":"ComfierUI Theme Default","colors":{"buttonBg":"#ffffff","buttonFrame":"#20dff3","icons":"#ffffff","panelBg":"#000000","panelFrame":"#20dff3","uiText":"#ffffff","containerBg":"#000000","containerFrame":"#20dff3","active":"#20dff3","progress":"#20dff3","success":"#20dff3"},"transparency":{"buttonBg":100,"buttonFrame":0,"icons":0,"panelBg":33,"panelFrame":0,"uiText":0,"containerBg":33,"containerFrame":0,"active":66,"progress":0,"success":0},"layout":{"schemaVersion":1,"views":{"outerPortrait":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":56,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6},"buttonDefaults":{},"buttonStyles":{"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:Bottom_panel","canvas:toggle-link-visibility-button","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Batch_Count":{},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{}},"connected":true,"autofill":false,"length":209.5,"thickness":40,"offset":0.5,"track":1,"placedAt":54,"widthScale":1.0613170037752244,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}],"outerLandscape":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":56,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6},"buttonDefaults":{},"buttonStyles":{"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:Bottom_panel","canvas:toggle-link-visibility-button","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Batch_Count":{},"run:queue-button":{},"run:queue-mode-menu-trigger":{}},"connected":true,"autofill":false,"length":209.5,"thickness":40,"offset":0.5,"track":1,"placedAt":54,"widthScale":1.0613170037752244,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}],"innerPortrait":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":56,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"sidebar:node-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6},"buttonDefaults":{},"buttonStyles":{"sidebar:job-history":{},"sidebar:assets":{},"sidebar:workflows":{},"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:Bottom_panel","canvas:toggle-link-visibility-button","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Batch_Count":{},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{"width":32}},"connected":true,"autofill":false,"length":209.5,"thickness":40,"offset":0.5,"track":1,"placedAt":54,"widthScale":1.0613170037752244,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}],"innerLandscape":[{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:host-resources":{"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}}},"connected":true,"autofill":false,"length":336,"thickness":40,"offset":0.5,"track":2,"placedAt":53,"widthScale":1,"heightScale":1,"id":"action","name":"Actionbar","edge":"top","align":"center","flow":"horizontal","size":32,"items":["action:host-resources"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:queue-overlay-toggle":{},"run:Interrupt":{"width":32,"minWidth":20},"canvas:zoom-controls-button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18}},"connected":true,"autofill":false,"length":210,"thickness":40,"offset":0.5,"track":1,"placedAt":56,"widthScale":0.9025751150086258,"heightScale":0.8125,"id":"run","name":"Run / queue","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:queue-overlay-toggle","run:Interrupt","canvas:zoom-controls-button"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"sidebar:node-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{}},"connected":true,"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":48,"widthScale":1,"heightScale":1,"id":"group-munkce8d","name":"Custom container","edge":"left","align":"center","flow":"vertical","size":32,"items":["action:Launch_LoRA_Manager","action:Unload_Models","action:Unload_Models_and_Execution_Cache","action:image-feed","action:Toggle_properties_panel","action:Manage_extensions","workflow:Graph_mode__workflow_actions","canvas:Fit_View____","canvas:Canvas_Mode","sidebar:easyuse_nodes_map","sidebar:model-library","sidebar:node-library","canvas:toggle-minimap-button","sidebar:Help"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"sidebar:job-history":{},"sidebar:assets":{},"sidebar:workflows":{},"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{}},"autofill":false,"length":500,"thickness":40,"offset":0.5,"track":1,"placedAt":47,"widthScale":1,"heightScale":1,"id":"sidebar","name":"Sidebar","edge":"right","align":"start","flow":"vertical","size":26,"items":["sidebar:Comfy_menu","sidebar:job-history","sidebar:assets","sidebar:workflows","sidebar:Workflow_templates","sidebar:Multi_select","sidebar:Bottom_panel","canvas:toggle-link-visibility-button","sidebar:App_settings","sidebar:Comfy_settings","action:Downloads"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{},"buttonStyles":{},"connected":false,"autofill":true,"length":865,"thickness":40,"offset":0.4,"track":1,"placedAt":49,"widthScale":1,"heightScale":1,"id":"topbar","name":"Top bar","edge":"top","align":"start","flow":"horizontal","size":32,"items":["topbar:workspace","topbar:new-workflow","topbar:workflow-tab-0","topbar:workflow-tab-1"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"run:Batch_Count":{"minWidth":40},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{"width":32,"minHeight":20,"round":false}},"connected":true,"autofill":false,"length":219.75765174243858,"thickness":40,"offset":0.5,"track":1,"placedAt":54,"widthScale":0.9616538724349712,"heightScale":0.8125,"id":"group-mv9l6rpa-8q18","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["run:Increment","run:Batch_Count","run:Decrement","run:queue-button","run:queue-mode-menu-trigger"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}},{"containerStyle":{},"buttonDefaults":{},"buttonStyles":{"workflow:Enter_app_mode":{}},"connected":true,"autofill":false,"length":40,"thickness":40,"offset":0.5,"track":1,"placedAt":50,"widthScale":0.2720717116293248,"heightScale":0.8125,"id":"group-mv9l86ez-cqfy","name":"Custom container","edge":"bottom","align":"center","flow":"horizontal","size":32,"items":["workflow:Enter_app_mode"],"hidden":[],"appearance":{"containerCorners":"rounded","buttonCorners":"rounded","containerFrame":1,"buttonFrame":1},"contentAlign":{"horizontal":"center","vertical":"center"}}]}},"appearance":{"schemaVersion":1,"views":{"outerPortrait":{"containers":{"action":{"containerStyle":{},"buttonDefaults":{}},"run":{"containerStyle":{},"buttonDefaults":{}},"group-munkce8d":{"containerStyle":{},"buttonDefaults":{}},"sidebar":{"containerStyle":{"frame":1,"curve":6},"buttonDefaults":{}},"topbar":{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{}},"group-mv9l6rpa-8q18":{"containerStyle":{},"buttonDefaults":{}},"group-mv9l86ez-cqfy":{"containerStyle":{},"buttonDefaults":{}}},"buttons":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}},"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18},"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{},"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{},"run:Batch_Count":{},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{},"workflow:Enter_app_mode":{}}},"outerLandscape":{"containers":{"action":{"containerStyle":{},"buttonDefaults":{}},"run":{"containerStyle":{},"buttonDefaults":{}},"group-munkce8d":{"containerStyle":{},"buttonDefaults":{}},"sidebar":{"containerStyle":{"frame":1,"curve":6},"buttonDefaults":{}},"topbar":{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{}},"group-mv9l6rpa-8q18":{"containerStyle":{},"buttonDefaults":{}},"group-mv9l86ez-cqfy":{"containerStyle":{},"buttonDefaults":{}}},"buttons":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}},"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18},"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{},"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{},"run:Batch_Count":{},"run:queue-button":{},"run:queue-mode-menu-trigger":{},"workflow:Enter_app_mode":{}}},"innerPortrait":{"containers":{"action":{"containerStyle":{},"buttonDefaults":{}},"run":{"containerStyle":{},"buttonDefaults":{}},"group-munkce8d":{"containerStyle":{},"buttonDefaults":{}},"sidebar":{"containerStyle":{"frame":1,"curve":6},"buttonDefaults":{}},"topbar":{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{}},"group-mv9l6rpa-8q18":{"containerStyle":{},"buttonDefaults":{}},"group-mv9l86ez-cqfy":{"containerStyle":{},"buttonDefaults":{}}},"buttons":{"action:host-resources":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18,"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}},"run:queue-overlay-toggle":{},"run:Interrupt":{},"canvas:zoom-controls-button":{},"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"sidebar:node-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{},"sidebar:job-history":{},"sidebar:assets":{},"sidebar:workflows":{},"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{},"run:Batch_Count":{},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{"width":32},"workflow:Enter_app_mode":{}}},"innerLandscape":{"containers":{"action":{"containerStyle":{},"buttonDefaults":{}},"run":{"containerStyle":{},"buttonDefaults":{}},"group-munkce8d":{"containerStyle":{},"buttonDefaults":{}},"sidebar":{"containerStyle":{},"buttonDefaults":{}},"topbar":{"containerStyle":{"frame":1,"curve":6,"tabBackground":"#00000000","background":"#00000085"},"buttonDefaults":{}},"group-mv9l6rpa-8q18":{"containerStyle":{},"buttonDefaults":{}},"group-mv9l86ez-cqfy":{"containerStyle":{},"buttonDefaults":{}}},"buttons":{"action:host-resources":{"monitorPalettes":{"cpu":["#20dff3","#20dff3","#20dff3"],"ram":["#20dff3","#20dff3","#20dff3"],"gpu":["#20dff3","#20dff3","#20dff3"],"vram":["#20dff3","#20dff3","#20dff3"],"temp":["#20dff3","#20dff3","#20dff3"]}},"run:queue-overlay-toggle":{},"run:Interrupt":{"width":32,"minWidth":20},"canvas:zoom-controls-button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18},"action:Launch_LoRA_Manager":{},"action:Unload_Models":{},"action:Unload_Models_and_Execution_Cache":{},"action:image-feed":{},"action:Toggle_properties_panel":{},"action:Manage_extensions":{},"workflow:Graph_mode__workflow_actions":{},"canvas:Fit_View____":{},"canvas:Canvas_Mode":{},"sidebar:easyuse_nodes_map":{},"sidebar:model-library":{},"sidebar:node-library":{},"canvas:toggle-minimap-button":{},"sidebar:Help":{},"sidebar:job-history":{},"sidebar:assets":{},"sidebar:workflows":{},"sidebar:Multi_select":{},"sidebar:Bottom_panel":{},"canvas:toggle-link-visibility-button":{},"sidebar:App_settings":{},"sidebar:Comfy_settings":{},"action:Downloads":{},"run:Batch_Count":{"minWidth":40},"run:queue-button":{"round":true},"run:queue-mode-menu-trigger":{"width":32,"minHeight":20,"round":false},"workflow:Enter_app_mode":{}}}}},"dimensions":{"container":{"frame":1,"curve":6},"button":{"frame":1,"curve":6,"round":false,"height":26,"iconSize":18}},"nodeFrameWidth":2};
 //#endregion
 //#region src/comfier/editorHost.js
 function startNativeEditor(host) {
