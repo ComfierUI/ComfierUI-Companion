@@ -33,6 +33,7 @@ export function createKeyboardThemeBridge(studio) {
     const snapshot=()=>JSON.stringify({schema_version:1,
         container_background:cssColorToArgb(background()),
         container_frame:cssColorToArgb(studio.getAssignedColor("containerFrame") || "var(--interface-stroke,var(--border-color,#4e4e4e))"),
+        icons:cssColorToArgb(studio.getAssignedColor("icons") || "var(--color-base-foreground,var(--fg-color,#fff))"),
         ui_font:cssColorToArgb(studio.getAssignedColor("uiText") || "var(--color-base-foreground,var(--fg-color,#fff))")});
     const send=(force)=>{
         clearTimeout(timer);timer=0;

@@ -1,8 +1,8 @@
 {
   "frontendVersion": "1.57.0",
-  "appVersion": "1.0.41-Dev",
-  "companionVersion": "1.0.41",
-  "buildId": "869192dc8e9ba91bfc47aeb2ff0d325c7bfbdc2d105c37c052f139f25d9d1afe",
+  "appVersion": "1.0.42-Dev",
+  "companionVersion": "1.0.42",
+  "buildId": "4a66cb55d260fc9191fd3bbb8819b26c5121b8144bd723661874bd314e558602",
   "sourceArchiveSha256": "029d25d3903dff77f12af79c228fb90dec6bb539a4aeb0cbb53a1ef6cb72cf16",
   "files": {
     "assets/3d-decomp-RjA0gFmA.js": "c30d491ffd3b8ef1bb380cd36f55042a7ef0aa0f6c283d8dd864260152bb9027",
@@ -397,7 +397,7 @@
     "assets/comfierCanvasMenuGuard.js": "9e0c9077f95441a43864647230bda517c319ab2851c5caea3114cff107d1e5b5",
     "assets/comfierCloudTemplates.js": "2b3d5a213d603958f79a988ff4ef1dd85d3961006f8c299da30107b782262a0f",
     "assets/comfierGenerationPreview.js": "14af3d3ec89b9793c576614d4f536a82b37801b425ffdf4f95046cc50f23e8e8",
-    "assets/comfierKeyboardTheme.js": "67485486fe813745301e4d68f2d8130c1930f1ad4866fbbb8fa08557a74b4592",
+    "assets/comfierKeyboardTheme.js": "f16a2161e829d1681e1e27e36539d2dc96b3391526d852b47fc039ac39394ded",
     "assets/comfy-c-rvqaaLz6.js": "88533c29dd5179451c8cd1e8d7b1eaded8b5fc31d4187d70b21927979d2111ac",
     "assets/comfy-c-rvqaaLz6.js.map": "e08720e624deca3b8176e32c7c0df9898771d868ae02efaa43f702762f617980",
     "assets/comfy-cloud-CwL5Vk6U.js": "c0f4dfb8b2fe70e5fdb206c49a5de1ce520fccecf4c8c636a22179831946ea79",
