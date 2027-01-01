@@ -46,7 +46,7 @@ LOG = logging.getLogger("ComfierUI-Companion")
 ROUTE = "/comfierui/model-download"
 TASKS_ROUTE = "/comfierui/model-downloads"
 INFO_ROUTE = "/comfierui/capabilities"
-COMPANION_VERSION = "1.0.43"
+COMPANION_VERSION = "1.0.44"
 MAX_REDIRECTS = 8
 MAX_FILE_BYTES = 128 * 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
@@ -54,22 +54,62 @@ PROGRESS_INTERVAL_SECONDS = 2.0
 PROGRESS_BAR_WIDTH = 20
 
 def _model_roots():
-    # Existing folders under models plus registered external model roots.
+    # ComfyUI's registry merges configured roots and defaults, losing provenance.
     base = Path(folder_paths.models_dir).resolve()
-    result = {}
-    for key, entry in list(folder_paths.folder_names_and_paths.items()):
-        if key in {"custom_nodes", "configs", "classifiers", "folder", "input", "output", "temp"}:
-            continue
-        if not set(entry[1] or ()).intersection(ALLOWED_EXTENSIONS | {"folder"}):
-            continue
-        roots = list(folder_paths.get_folder_paths(key))
-        if roots:
-            result[key] = roots
+    home = Path(folder_paths.__file__).resolve().parent
+    config = home / "extra_model_paths.yaml"
+    alternate = Path(getattr(folder_paths, "base_path", home)) / config.name
+    if not config.is_file() and alternate.is_file():
+        config = alternate
+    ignored = {"custom_nodes", "configs", "classifiers", "folder", "input", "output", "temp",
+               "base_path", "is_default", "web_extensions", "workflows", "user"}
+    result, seen = {}, set()
+
+    def add(key, path):
+        path = path.resolve()
+        if path.is_dir() and path not in seen:
+            seen.add(path)
+            result.setdefault(key, []).append(str(path))
+
+    if config.is_file():
+        import yaml
+        try:
+            data = yaml.safe_load(config.read_text(encoding="utf-8-sig"))
+            if data is None:
+                return {}
+            if not isinstance(data, dict):
+                raise ValueError("Expected named path groups")
+            for group in data.values():
+                if group is None:
+                    continue
+                if not isinstance(group, dict):
+                    raise ValueError("Expected a model path mapping")
+                prefix = group.get("base_path") or ""
+                root = config.parent / os.path.expandvars(os.path.expanduser(prefix))
+                for key, raw in group.items():
+                    if not isinstance(key, str) or not key.strip() or key in ignored or raw is None:
+                        continue
+                    for entry in raw if isinstance(raw, list) else [raw]:
+                        if not isinstance(entry, str):
+                            raise ValueError("Expected a model path")
+                        for line in entry.splitlines():
+                            if line.strip():
+                                add(key.strip(), root / os.path.expandvars(os.path.expanduser(line.strip())))
+            return result
+        except (OSError, ValueError, TypeError, RuntimeError, yaml.YAMLError) as error:
+            LOG.warning("Cannot read %s: %s", config, error)
+            raise web.HTTPBadRequest(text="Cannot read extra_model_paths.yaml. Check its paths and YAML syntax.") from error
+
     if base.is_dir():
-        for path in base.iterdir():
-            if path.is_dir() and not path.name.startswith(".") and not path.is_symlink():
-                if not any(path.resolve() == Path(v).resolve() for roots in result.values() for v in roots):
-                    result["models/" + path.name] = [str(path)]
+        for key, entry in list(folder_paths.folder_names_and_paths.items()):
+            if key in ignored or not set(entry[1] or ()).intersection(ALLOWED_EXTENSIONS | {"folder"}):
+                continue
+            for path in folder_paths.get_folder_paths(key):
+                if Path(path).resolve().is_relative_to(base):
+                    add(key, Path(path))
+        for path in sorted(base.iterdir()):
+            if not path.name.startswith(".") and not path.is_symlink():
+                add("models/" + path.name, path)
     return result
 
 
@@ -596,6 +636,8 @@ async def _retry_download(request: web.Request) -> web.Response:
     if record.get("kind")=="custom_nodes":return await _retry_extension(record)
     directory, root = _safe_directory(record["directory"], record.get("_root_index", 0), record.get("_subdirectory", ""))
     destination = (root / record["filename"]).resolve()
+    if str(destination) != record.get("_destination"):
+        raise web.HTTPConflict(text="Model folders changed. Select the destination again.")
     if destination.exists():
         raise web.HTTPConflict(text="A model with this filename already exists")
     if destination in _active_targets:
