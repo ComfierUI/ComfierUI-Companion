@@ -1,8 +1,8 @@
 {
   "frontendVersion": "1.57.0",
-  "appVersion": "1.0.44-Dev",
-  "companionVersion": "1.0.44",
-  "buildId": "fdc79c808dfb9a72a1fab653ab63485b9c1535b67f6fd0020ccd5e082fefcd71",
+  "appVersion": "1.0.48-Dev",
+  "companionVersion": "1.0.48",
+  "buildId": "a48f87ec7ae312f3282bed9a15521bf8356fa802ab3514cca9bccb79468ce746",
   "sourceArchiveSha256": "029d25d3903dff77f12af79c228fb90dec6bb539a4aeb0cbb53a1ef6cb72cf16",
   "files": {
     "assets/3d-decomp-RjA0gFmA.js": "c30d491ffd3b8ef1bb380cd36f55042a7ef0aa0f6c283d8dd864260152bb9027",
@@ -101,7 +101,7 @@
     "assets/GlobalToast-Dbc5NM-L.js": "c261bf0306c45d292335b28ea5917c2bcb87f651bfc6c50e648c2af70efae9d1",
     "assets/GlobalToast-Dbc5NM-L.js.map": "849ce25137c179eeaa50f3261c8eacb689bde16ea0d965e03a3c32561c6379ff",
     "assets/GraphView-BNQBQZli.css": "cc92b47f96625055d92ca394f656e7581f4938fd3ff289814e13dfc5d57c76e0",
-    "assets/GraphView-CjQc_8ZL.js": "81e07ad0fc353984a11a66097b7b95b606617bb7fdbc202f800c0f90ccbd0faf",
+    "assets/GraphView-CjQc_8ZL.js": "a53818436643ff3645a0e2727c8f8b095ac892c6e0a7491ee14aaa34930a6587",
     "assets/HdrViewerContent-04HfRZ96.js": "3833e4fb9580db93618be244a8848e044c5538004f415b772a699140458a47a6",
     "assets/HdrViewerContent-04HfRZ96.js.map": "c21de7b79b6d73e6d8efd02d6ab73d30d7b770eef9d68c93242633e13a7df3e4",
     "assets/ImperativePopover-CdNFQ3n2.js": "ba6abcbf41d742b97a91c89f64710d5bab8fe6e85259f53f887124629a2b0853",

@@ -108,3 +108,7 @@ ComfierUI Companion 1.0.40, paired with Android 1.0.40-Dev and 1.0.40-Public.
 Shared UI Editor/theme owners match the app. Preserve intentional host/Android
 canvas, resource monitor, workflow and download differences. Upgrade catalog
 remains empty. Historical notes and validation live in the separate notes ZIP.
+
+## README updates for every release
+
+Every new version of every app, including Companion and each build variant, must update the project’s root `README.md` before packaging. Create it if missing. Use GitHub-friendly Markdown and plain language for users. Include the current version, what changed, and any relevant setup, compatibility or upgrade instructions. Preserve accurate installation, support and license details. Check the README against the shipped version and features.

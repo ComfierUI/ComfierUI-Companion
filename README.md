@@ -1,4 +1,12 @@
-# ComfierUI Companion 1.0.40
+# ComfierUI Companion 1.0.48
+
+## LiteGraph defaults
+
+- Drag a link into empty space and release it to open the node search box.
+- New connections use straight lines by default.
+- Canvas performance information starts hidden.
+
+Your saved preferences still apply. To change these defaults, open **Settings → LiteGraph**. The settings list now hides the Shift link action and the graph canvas menu switch.
 
 Companion serves the ComfierUI host frontend, UI Editor, themes, model downloads,
 workflow apps, notifications and host resource monitoring.

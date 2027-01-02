@@ -36638,7 +36638,7 @@ var CORE_SETTINGS = [
 		name: "Action on link release (No modifier)",
 		type: "combo",
 		options: Object.values(LinkReleaseTriggerAction),
-		defaultValue: LinkReleaseTriggerAction.CONTEXT_MENU,
+		defaultValue: LinkReleaseTriggerAction.SEARCH_BOX,
 		defaultsByInstallVersion: { "1.24.1": LinkReleaseTriggerAction.SEARCH_BOX }
 	},
 	{
@@ -36649,7 +36649,7 @@ var CORE_SETTINGS = [
 			"ActionShift"
 		],
 		name: "Action on link release (Shift)",
-		type: "combo",
+		type: "hidden",
 		options: Object.values(LinkReleaseTriggerAction),
 		defaultValue: LinkReleaseTriggerAction.SEARCH_BOX,
 		defaultsByInstallVersion: { "1.24.1": LinkReleaseTriggerAction.CONTEXT_MENU }
@@ -36893,7 +36893,7 @@ var CORE_SETTINGS = [
 		],
 		name: "Show canvas info on bottom left corner (fps, etc.)",
 		type: "boolean",
-		defaultValue: true
+		defaultValue: false
 	},
 	{
 		id: "Comfy.Node.ShowDeprecated",
@@ -37327,7 +37327,7 @@ var CORE_SETTINGS = [
 			"CanvasMenu"
 		],
 		name: "Show graph canvas menu",
-		type: "boolean",
+		type: "hidden",
 		defaultValue: true
 	},
 	{
@@ -37382,7 +37382,7 @@ var CORE_SETTINGS = [
 		],
 		name: "Link Render Mode",
 		tooltip: "Controls the appearance and visibility of connection links between nodes on the canvas.",
-		defaultValue: 2,
+		defaultValue: LiteGraph.STRAIGHT_LINK,
 		type: "combo",
 		options: [
 			{
